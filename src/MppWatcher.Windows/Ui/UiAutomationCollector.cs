@@ -108,9 +108,10 @@ public sealed class UiAutomationCollector : ICollector
         {
             ["focus_events"] = totals[0], ["clicks_seen"] = totals[1], ["fields_logged"] = totals[2],
             ["actions_logged"] = totals[3], ["sensitive_refused"] = totals[4], ["errors"] = totals[5], ["queue_dropped"] = totals[6],
-            ["worker_restarts"] = restarts,
+            ["fields_dropped"] = totals[7], ["worker_restarts"] = restarts,
         };
         if (session?.LastError is { } lastError) stats["last_error"] = lastError;
+        if (session?.LastFieldDrop is { } lastDrop) stats["last_field_drop"] = lastDrop;
         if (lastStall is not null) stats["last_stall"] = lastStall;
         return stats;
     }
@@ -175,7 +176,7 @@ public sealed class UiAutomationCollector : ICollector
 /// </summary>
 internal sealed class UiAutomationSession
 {
-    internal const int CounterCount = 7;
+    internal const int CounterCount = 8;
 
     private readonly BlockingCollection<Action> _work = new(new ConcurrentQueue<Action>(), 1000);
     private readonly ICollector _owner;
@@ -192,7 +193,7 @@ internal sealed class UiAutomationSession
     private (string? RuntimeId, DateTimeOffset At) _lastAction;
     private string? _lastFocusRuntimeId;
     private DateTimeOffset _lastFocusCheck;
-    private long _focusEvents, _clicksSeen, _fieldsLogged, _actionsLogged, _refusedSensitive, _errors, _dropped;
+    private long _focusEvents, _clicksSeen, _fieldsLogged, _actionsLogged, _refusedSensitive, _errors, _dropped, _fieldsDropped;
 
     private readonly MppWatcher.Core.Activity.ActivityContext? _activity;
     private string? _trackedWindowClass;
@@ -207,6 +208,7 @@ internal sealed class UiAutomationSession
     private volatile string _step = "starting";
     private volatile bool _abandoned;
     private volatile string? _lastError;
+    private volatile string? _lastFieldDrop;
     private int _busyReads;               // polls in a row where the application did not answer in time
     private string? _resumeRuntimeId;     // field let go of with focus still on it, and the text it held
     private string? _resumeValue;
@@ -248,6 +250,9 @@ internal sealed class UiAutomationSession
     /// <summary>Type and message of the most recent failed step, for the heartbeat.</summary>
     public string? LastError => _lastError;
 
+    /// <summary>Why a field was last let go of because it could not be read (never a field value), for the heartbeat.</summary>
+    public string? LastFieldDrop => _lastFieldDrop;
+
     /// <summary>The worker is frozen inside a call: nothing it still does may reach the log.</summary>
     public void Abandon() => _abandoned = true;
 
@@ -260,6 +265,7 @@ internal sealed class UiAutomationSession
         totals[4] += Interlocked.Read(ref _refusedSensitive);
         totals[5] += Interlocked.Read(ref _errors);
         totals[6] += Interlocked.Read(ref _dropped);
+        totals[7] += Interlocked.Read(ref _fieldsDropped);
     }
 
     public void Start(CollectorContext context)
@@ -462,6 +468,19 @@ internal sealed class UiAutomationSession
         _trackedLastValue = trackable?.Value;   // start fresh for the new field
         _fieldInputSource = null;
         _busyReads = 0;
+        if (_ctx.Config.Current.DebugMode)
+        {
+            var name = info.Name is { Length: > 60 } longName ? longName[..60] + "…" : info.Name;
+            var startLength = trackable?.Value is { } start ? start.Length.ToString() : "-";
+            Debug($"focus: {info.ControlType} '{name}' tracked={trackable is not null} announced={announced} lag={lag.TotalMilliseconds:0}ms startKnown={initialKnown} startLength={startLength}");
+        }
+    }
+
+    /// <summary>Detail for the diagnostics log, only with debug_mode on. Never a field value.</summary>
+    private void Debug(string message)
+    {
+        var ctx = _ctx;
+        if (ctx is not null && ctx.Config.Current.DebugMode) ctx.Log.Debug(Name, message);
     }
 
     /// <summary>
@@ -519,12 +538,16 @@ internal sealed class UiAutomationSession
         if (read == FieldRead.Busy)
         {
             // The application did not answer in time. Keep the field and ask again, but not for ever.
+            Debug($"field read: busy ({_busyReads + 1} in a row) — {_uia!.LastReadFailure}");
             if (++_busyReads < MaxBusyReads) return;
             read = FieldRead.Gone;
         }
         if (read == FieldRead.Gone)
         {
             // The page changed under the field (e.g. search submitted) or its dialog closed: commit the last value seen.
+            _fieldsDropped++;
+            _lastFieldDrop = $"{now:yyyy-MM-ddTHH:mm:sszzz} {_uia!.LastReadFailure}";
+            Debug($"field read: gone — {_uia.LastReadFailure}");
             DropTrackedField(recheckFocus: true);
             return;
         }

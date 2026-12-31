@@ -56,6 +56,11 @@ public sealed class UiaClient
 
     private void Touch() => Volatile.Write(ref _lastCallTick, Environment.TickCount64);
 
+    /// <summary>Why the last <see cref="TryReadValue"/> did not return a value (error type, code and text; never a field value).</summary>
+    internal string? LastReadFailure { get; private set; }
+
+    private static string Describe(Exception e) => $"{e.GetType().Name} 0x{e.HResult:X8}: {e.Message}";
+
     public UiaClient() : this(new ProcessInfoCache()) { }
 
     internal UiaClient(ProcessInfoCache processes)
@@ -210,12 +215,14 @@ public sealed class UiaClient
             value = arr is { Length: > 0 } ? arr.GetElement(0).CurrentName : null;
             return FieldRead.Value;
         }
-        catch (TimeoutException)
+        catch (TimeoutException e)
         {
+            LastReadFailure = Describe(e);
             return FieldRead.Busy;
         }
         catch (Exception e) when (IsElementFailure(e))
         {
+            LastReadFailure = Describe(e);
             // Not only "element not available" (COMException): a box inside a dialog that has just closed
             // answers "Access is denied" (UnauthorizedAccessException). Treating that as anything but "gone"
             // left the dead box tracked for ever, and no field value was logged again until a restart.

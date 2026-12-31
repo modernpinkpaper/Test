@@ -195,7 +195,7 @@ public sealed class UiAutomationTests : IDisposable
     public void A_frozen_worker_is_replaced_and_logging_continues()
     {
         using var w = Form();
-        var cfg = new WatcherConfig();
+        var cfg = new WatcherConfig { DebugMode = true };
         cfg.Collectors.UiAutomation.ValueSettleSeconds = 3;
         cfg.Collectors.UiAutomation.FocusedFieldPollMs = 250;
         var collector = new UiAutomationCollector(ignoreOwnProcess: false)
