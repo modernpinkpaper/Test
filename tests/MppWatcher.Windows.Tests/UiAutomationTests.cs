@@ -218,7 +218,6 @@ public sealed class UiAutomationTests : IDisposable
         };
         collector.Start(ctx);
         Thread.Sleep(500);
-        Assert.True(Desktop.BringToFront(w.Handle));
 
         _out.WriteLine("stats before the freeze: " + Stats());
         collector.FreezeWorkerForTests(); // like a call into another program that never returns
@@ -226,6 +225,8 @@ public sealed class UiAutomationTests : IDisposable
         Thread.Sleep(3000); // a brand-new UI Automation client needs a moment before it sees the focused field
         _out.WriteLine("stats after the restart: " + Stats());
 
+        Assert.True(Desktop.BringToFront(w.Handle));
+        Desktop.Click(w.CenterOf("skuBox")); // a first click also ends the menu mode that bringing a window to the front can leave behind
         Desktop.Click(w.CenterOf("searchBox"));
         Desktop.TypeText("notebooks");
         Desktop.Click(w.CenterOf("skuBox"));

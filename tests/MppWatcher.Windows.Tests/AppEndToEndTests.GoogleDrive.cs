@@ -34,6 +34,9 @@ public sealed partial class AppEndToEndTests
             {
                 var export = Run("--export-now");
                 Assert.True(export.WaitForExit(150_000), "--export-now did not return");
+                // 1 = "not running": the agent has written its first events but is still starting and has not
+                // created its export signal yet. Ask again instead of failing (this race made the test flaky).
+                if (export.ExitCode == 1) return false;
                 Assert.Equal(0, export.ExitCode);
                 return Files().Length > 0;
             }, TimeSpan.FromSeconds(60)), $"no files in {target}");

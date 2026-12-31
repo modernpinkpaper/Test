@@ -234,6 +234,8 @@ detection, per-order dwell time, clicks-per-order, cross-person diffs).
 
 ## Build / verify
 - No `dotnet` in the cloud env — C# changes are verified via CI (GitHub Actions `build.yml`).
-- One known-flaky test: `AppEndToEndTests.Export_now_writes_to_the_google_drive_folder` — a red ✗ from
-  that alone is not a real failure.
+- `AppEndToEndTests.Export_now_writes_to_the_google_drive_folder` used to be flaky (it asked for an export
+  before the agent had finished starting). The test waits for the agent since 0.2.0, so a red ✗ there is
+  now worth a look. Note: when any Windows test fails, the package steps are skipped and no
+  `MTLog-win-x64` artifact is built.
 - Never put a model identifier in commits, PRs, or any repo artifact.
