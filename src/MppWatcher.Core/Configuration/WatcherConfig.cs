@@ -170,17 +170,19 @@ public sealed class UiAutomationCollectorConfig
     [JsonPropertyName("capture_actions")] public bool CaptureActions { get; set; } = true;
 
     /// <summary>
-    /// Limit for short one-line values. When <see cref="StoreLongText"/> is off, longer or multi-line values
-    /// are not stored (only their length), which keeps email bodies etc. out of the log.
+    /// Limit for short one-line values. Only used when <see cref="StoreLongText"/> is off: longer or
+    /// multi-line values are then not stored (only their length), which keeps email bodies etc. out of the log.
     /// </summary>
     [JsonPropertyName("max_value_length")] public int MaxValueLength { get; set; } = 200;
 
     /// <summary>
     /// Store long and multi-line typed text in full (chat messages, emails, notes), up to
-    /// <see cref="LongTextMaxLength"/> characters. Off = anything longer than max_value_length, or with a
-    /// line break, is stored as a length only. Sensitive fields are skipped either way.
+    /// <see cref="LongTextMaxLength"/> characters. On by default since 0.2.0 (the owner's choice); a config
+    /// file written by an older version has no such key, so the default applies after an upgrade.
+    /// Off = anything longer than max_value_length, or with a line break, is stored as a length only.
+    /// Sensitive fields are skipped either way.
     /// </summary>
-    [JsonPropertyName("store_long_text")] public bool StoreLongText { get; set; } = false;
+    [JsonPropertyName("store_long_text")] public bool StoreLongText { get; set; } = true;
 
     /// <summary>Upper limit for stored text when store_long_text is on. Longer text is stored as a length only.</summary>
     [JsonPropertyName("long_text_max_length")] public int LongTextMaxLength { get; set; } = 4000;

@@ -35,8 +35,11 @@ public sealed class UiAutomationTests : IDisposable
         _collector = null;
     }
 
+    private string Stats() => _collector is null ? "(stopped)" : string.Join(", ", _collector.GetStats().Select(kv => kv.Key + "=" + kv.Value));
+
     public void Dispose()
     {
+        _out.WriteLine("stats at the end: " + Stats());
         StopCollector();
         _out.WriteLine("Captured events:" + Environment.NewLine + _sink.Dump());
         foreach (var l in _log.Lines) _out.WriteLine("log: " + l);
@@ -197,7 +200,7 @@ public sealed class UiAutomationTests : IDisposable
         cfg.Collectors.UiAutomation.FocusedFieldPollMs = 250;
         var collector = new UiAutomationCollector(ignoreOwnProcess: false)
         {
-            StallAfter = TimeSpan.FromSeconds(2),
+            StallAfter = TimeSpan.FromSeconds(3),
             MonitorEvery = TimeSpan.FromMilliseconds(500),
         };
         _collector = collector;
@@ -217,14 +220,17 @@ public sealed class UiAutomationTests : IDisposable
         Thread.Sleep(500);
         Assert.True(Desktop.BringToFront(w.Handle));
 
+        _out.WriteLine("stats before the freeze: " + Stats());
         collector.FreezeWorkerForTests(); // like a call into another program that never returns
         Assert.True(restarted.Wait(TimeSpan.FromSeconds(20)), "the frozen worker was not noticed");
-        Thread.Sleep(500);
+        Thread.Sleep(3000); // a brand-new UI Automation client needs a moment before it sees the focused field
+        _out.WriteLine("stats after the restart: " + Stats());
 
         Desktop.Click(w.CenterOf("searchBox"));
         Desktop.TypeText("notebooks");
         Desktop.Click(w.CenterOf("skuBox"));
         Desktop.Click(w.CenterOf("saveButton"));
+        _out.WriteLine("stats after typing: " + Stats());
         Assert.True(Desktop.WaitUntil(() => Fields.Any(f => M(f, "value") == "notebooks"), TimeSpan.FromSeconds(10)), "field values not logged after the restart");
         Assert.True(Desktop.WaitUntil(() => Actions.Any(a => M(a, "control_name") == "Save"), TimeSpan.FromSeconds(10)), "clicks not logged after the restart");
         Assert.Equal(1L, Convert.ToInt64(collector.GetStats()["worker_restarts"]));

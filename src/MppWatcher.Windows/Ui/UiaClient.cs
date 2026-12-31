@@ -46,6 +46,15 @@ public sealed class UiaClient
     private readonly IUIAutomation2 _uia;
     private readonly IUIAutomationTreeWalker _walker;
     private readonly ProcessInfoCache _processes;
+    private long _lastCallTick = Environment.TickCount64;
+
+    /// <summary>
+    /// When a UI Automation call last started or returned (Environment.TickCount64). Calls give up after
+    /// 2 s, so a client whose calls keep returning — even with errors or timeouts — is slow, not frozen.
+    /// </summary>
+    internal long LastCallTick => Volatile.Read(ref _lastCallTick);
+
+    private void Touch() => Volatile.Write(ref _lastCallTick, Environment.TickCount64);
 
     public UiaClient() : this(new ProcessInfoCache()) { }
 
@@ -186,6 +195,7 @@ public sealed class UiaClient
     public FieldRead TryReadValue(IUIAutomationElement el, out string? value)
     {
         value = null;
+        Touch();
         try
         {
             if (el.CurrentIsPassword != 0) return FieldRead.Value;
@@ -210,6 +220,10 @@ public sealed class UiaClient
             // answers "Access is denied" (UnauthorizedAccessException). Treating that as anything but "gone"
             // left the dead box tracked for ever, and no field value was logged again until a restart.
             return FieldRead.Gone;
+        }
+        finally
+        {
+            Touch();
         }
     }
 
@@ -244,9 +258,11 @@ public sealed class UiaClient
         return list;
     }
 
-    private static T? Try<T>(Func<T> f)
+    private T? Try<T>(Func<T> f)
     {
+        Touch();
         try { return f(); }
         catch (Exception e) when (IsElementFailure(e)) { return default; }
+        finally { Touch(); }
     }
 }

@@ -36,8 +36,10 @@ title must not be logged, block it (below).
   field, stops typing for a few seconds, or the box is emptied in one step (a chat message
   sent with Enter: the text that was in the box is recorded). Keystrokes are never seen or stored.
 - Only fields that were **changed** are recorded.
-- Values longer than 200 characters or with line breaks (e.g. an email body or a message
-  to a customer) are **not stored**; only their length is.
+- Long and multi-line text (e.g. a chat message, an email body, a note) **is stored in full**,
+  up to 4,000 characters per field (`store_long_text`, on by default since version 0.2.0). Longer
+  text is stored as a length only. To keep long text out of the log, set `store_long_text` to
+  `false`: then values longer than 200 characters or with line breaks are not stored, only their length.
 - For a click, Windows is asked which control is under the mouse. The **click position is
   used once and discarded**, never stored. Only clicks on *named* buttons, links, tabs,
   menu items and check boxes are recorded.

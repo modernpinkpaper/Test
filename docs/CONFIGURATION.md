@@ -56,8 +56,8 @@ read but not edit it). Full default file: [config/config.example.json](../config
 | `enabled` | `true` | UI Automation collector (field values + clicks on named controls). |
 | `capture_field_values` | `true` | Record finished field values. |
 | `capture_actions` | `true` | Record clicks on buttons, links, tabs, menu items, check boxes. |
-| `max_value_length` | `200` | Limit for short one-line values. With `store_long_text` off, longer or multi-line values are not stored (length only). |
-| `store_long_text` | `false` | Store long and multi-line typed text in full (chat messages, emails, notes), up to `long_text_max_length`. Sensitive fields are skipped either way. |
+| `max_value_length` | `200` | Limit for short one-line values. Only used when `store_long_text` is off: longer or multi-line values are then not stored (length only). |
+| `store_long_text` | `true` | Store long and multi-line typed text in full (chat messages, emails, notes), up to `long_text_max_length`. On by default since 0.2.0; set it to `false` to go back to "length only" for long text. Sensitive fields are skipped either way. |
 | `long_text_max_length` | `4000` | Upper limit for stored text when `store_long_text` is on; longer text is stored as a length only. |
 | `focused_field_poll_ms` | `500` | How often the focused field's value is re-read. |
 | `typing_poll_ms` | `150` | Faster re-read for a few seconds after the text changed, so the last words typed before Enter are not missed when a chat box empties itself. `0` = off. |

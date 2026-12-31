@@ -15,7 +15,7 @@ namespace MppWatcher.Windows.Ui;
 /// The work is done by a <see cref="UiAutomationSession"/> (one background worker thread). This class
 /// only owns the session and watches it: all UI Automation calls go into other programs, and one that
 /// never returns would freeze the worker for good while the collector still looked "running" (clicks
-/// and field values silently stopped for days). When the worker has not finished a step for
+/// and field values silently stopped for days). When the worker has made no progress for
 /// <see cref="StallAfter"/>, the session is abandoned and the host restarts the collector with a fresh one.
 /// </summary>
 public sealed class UiAutomationCollector : ICollector
@@ -46,10 +46,11 @@ public sealed class UiAutomationCollector : ICollector
     public string Version => UiEventFactory.CollectorVersion;
 
     /// <summary>
-    /// How long the worker may go without finishing a step before it counts as frozen. One step makes a few
-    /// dozen calls that each give up after 2 s, so a slow application stays well below this.
+    /// How long the worker may go without any progress (a step starting, a UI Automation call starting or
+    /// returning) before it counts as frozen. Calls give up after 2 s, so a slow or hung application stays
+    /// far below this; only a call that never comes back reaches it.
     /// </summary>
-    internal TimeSpan StallAfter { get; set; } = TimeSpan.FromSeconds(120);
+    internal TimeSpan StallAfter { get; set; } = TimeSpan.FromSeconds(90);
 
     /// <summary>How often the worker is checked. It must look frozen at two checks in a row.</summary>
     internal TimeSpan MonitorEvery { get; set; } = TimeSpan.FromSeconds(15);
@@ -151,6 +152,7 @@ public sealed class UiAutomationCollector : ICollector
                 _suspectTick = -1;
             }
             session.Abandon();
+            ctx.Log.Warn(Name, $"UI Automation worker is frozen (stuck in '{step}' for {quietMs / 1000} s); starting a fresh one");
             ctx.ReportFailure(this, new TimeoutException(
                 $"UI Automation worker stopped answering: stuck in '{step}' for {quietMs / 1000} s (a call into another program never returned). Restarting with a fresh worker."));
         }
@@ -225,8 +227,21 @@ internal sealed class UiAutomationSession
 
     private string Name => _owner.Name;
 
-    /// <summary>When the worker last started a step (Environment.TickCount64) and which step.</summary>
-    public (long Tick, string Step) Progress => (Volatile.Read(ref _progressTick), _step);
+    /// <summary>
+    /// When the worker last made progress (Environment.TickCount64) and which step it is in. Progress is a
+    /// step starting or a UI Automation call starting or returning: an application that is hung makes every
+    /// call time out after 2 s, which is slow but not frozen. Frozen is one call that never comes back.
+    /// </summary>
+    public (long Tick, string Step) Progress
+    {
+        get
+        {
+            var tick = Volatile.Read(ref _progressTick);
+            var uia = _uia;
+            if (uia is not null) tick = Math.Max(tick, uia.LastCallTick);
+            return (tick, _step);
+        }
+    }
 
     public bool IsAbandoned => _abandoned;
 
