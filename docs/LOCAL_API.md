@@ -46,6 +46,11 @@ Answers: `202` accepted (with `event_id`), `400` bad body, `401` signature/times
 `403` sent from a web page, `409` replay, `413` too large, `429` too many.
 `GET /v1/health` answers `{"ok":true}` without a signature.
 
+A refused event is not stored. Why events were refused is counted in every `watcher_heartbeat`
+(`collectors[]` → `local_api` → `rejected_reasons`, `rejected_event_types`, `last_rejection`), so it can
+be read from the normal logs. The most common harmless one is `409 duplicate request (replay)`: the
+same event with the same timestamp header was sent twice within the same second.
+
 If several people are signed in to one PC at the same time, the second watcher uses the next free
 port (47822, ...).
 

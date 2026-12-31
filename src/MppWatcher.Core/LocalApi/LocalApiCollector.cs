@@ -3,9 +3,11 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using MppWatcher.Core.Collectors;
 using MppWatcher.Core.Configuration;
 using MppWatcher.Core.Diagnostics;
+using MppWatcher.Core.Events;
 
 namespace MppWatcher.Core.LocalApi;
 
@@ -26,10 +28,19 @@ public sealed class LocalApiCollector : ICollector
     private byte[] _secret = Array.Empty<byte>();
     private long _accepted, _rejected;
 
+    // Why requests were refused, so the answer is in the heartbeat (the normal logs) and not only in the
+    // diagnostic log on that PC. Reason text and event type names only — never the content of a request.
+    private const int MaxReasonKeys = 16, MaxTypeKeys = 24;
+    private static readonly Regex EventTypeName = new("^[a-z][a-z0-9_]{1,49}$", RegexOptions.Compiled);
+    private readonly object _reasonGate = new();
+    private readonly Dictionary<string, long> _rejectedReasons = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, long> _rejectedEventTypes = new(StringComparer.Ordinal);
+    private string? _lastRejection;
+
     public LocalApiCollector(string secretFile) => _secretFile = secretFile;
 
     public string Name => "local_api";
-    public string Version => "1.0.0";
+    public string Version => "1.1.0";
     public int Port { get; private set; }
 
     public void Start(CollectorContext context)
@@ -68,10 +79,67 @@ public sealed class LocalApiCollector : ICollector
         _listener?.Stop();
     }
 
-    public IReadOnlyDictionary<string, object> GetStats() => new Dictionary<string, object>
+    public IReadOnlyDictionary<string, object> GetStats()
     {
-        ["port"] = Port, ["accepted"] = _accepted, ["rejected"] = _rejected,
-    };
+        var stats = new Dictionary<string, object>
+        {
+            ["port"] = Port, ["accepted"] = Interlocked.Read(ref _accepted), ["rejected"] = Interlocked.Read(ref _rejected),
+        };
+        lock (_reasonGate)
+        {
+            if (_rejectedReasons.Count > 0) stats["rejected_reasons"] = Counts(_rejectedReasons);
+            if (_rejectedEventTypes.Count > 0) stats["rejected_event_types"] = Counts(_rejectedEventTypes);
+            if (_lastRejection is not null) stats["last_rejection"] = _lastRejection;
+        }
+        return stats;
+    }
+
+    private static JsonObject Counts(Dictionary<string, long> counts)
+    {
+        var o = new JsonObject();
+        foreach (var (k, v) in counts.OrderByDescending(kv => kv.Value).ThenBy(kv => kv.Key, StringComparer.Ordinal)) o[k] = v;
+        return o;
+    }
+
+    /// <summary>"401 bad signature", "409 duplicate request (replay)", "400 unknown fields" — the status and the fixed part of the message.</summary>
+    public static string ReasonKey(int status, string message)
+    {
+        var cut = message.IndexOfAny(new[] { ':', ';' });
+        return status + " " + (cut > 0 ? message[..cut] : message).Trim();
+    }
+
+    private void CountRejection(int status, string message, string? body, DateTimeOffset now)
+    {
+        Interlocked.Increment(ref _rejected);
+        // Only a request that carried a valid signature is read for its event type (400/409/429 come after that check).
+        var type = body is not null && (status == 400 || status == 409 || status == 429) ? EventTypeOf(body) : null;
+        lock (_reasonGate)
+        {
+            Bump(_rejectedReasons, ReasonKey(status, message), MaxReasonKeys);
+            if (type is not null) Bump(_rejectedEventTypes, type, MaxTypeKeys);
+            var text = $"{TimeFormat.Iso(now)} {status} {message}" + (type is null ? "" : $" [{type}]");
+            _lastRejection = text.Length <= 200 ? text : text[..200] + "…";
+        }
+    }
+
+    private static void Bump(Dictionary<string, long> counts, string key, int maxKeys)
+    {
+        if (!counts.ContainsKey(key) && counts.Count >= maxKeys) key = "other";
+        counts[key] = counts.GetValueOrDefault(key) + 1;
+    }
+
+    private static string? EventTypeOf(string body)
+    {
+        try
+        {
+            var type = (JsonNode.Parse(body) as JsonObject)?["event_type"] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+            return type is not null && EventTypeName.IsMatch(type) ? type : null;
+        }
+        catch (Exception e) when (e is System.Text.Json.JsonException or InvalidOperationException or ArgumentException)
+        {
+            return null;
+        }
+    }
 
     private byte[] LoadSecret(LocalApiConfig cfg)
     {
@@ -112,6 +180,8 @@ public sealed class LocalApiCollector : ICollector
         }
         catch (Exception e) when (e is IOException or OperationCanceledException or InvalidDataException or SocketException)
         {
+            // Not a readable request at all (cut off, too large, too slow). Counted, unless we are shutting down.
+            if (!ct.IsCancellationRequested && _ctx is { } c) CountRejection(400, "bad request (could not be read)", null, c.Clock.Now);
             try { await Write(stream, 400, new JsonObject { ["error"] = "bad request" }, CancellationToken.None); } catch { }
         }
     }
@@ -130,7 +200,7 @@ public sealed class LocalApiCollector : ICollector
         var result = _validator!.Validate(ts, sig, body, origin, ctx.Clock.Now);
         if (result.Event is null)
         {
-            Interlocked.Increment(ref _rejected);
+            CountRejection(result.Status, result.Message, body, ctx.Clock.Now);
             ctx.Log.Warn(Name, $"Rejected API request: {result.Status} {result.Message}");
             return (result.Status, new JsonObject { ["error"] = result.Message });
         }

@@ -157,6 +157,13 @@ public sealed class UiaClient
             }
         }
 
+        var ownName = Try(() => el.CurrentName);
+        var labeledBy = Try(() => el.CurrentLabeledBy?.CurrentName);
+        string? nearbyText = null;
+        var fieldIndex = 0;
+        if (UiCapturePolicy.FieldControlTypes.Contains(controlType) && string.IsNullOrWhiteSpace(ownName) && string.IsNullOrWhiteSpace(labeledBy))
+            (nearbyText, fieldIndex) = Surroundings(el);
+
         var patterns = new List<string>();
         if (detailed)
             foreach (var (id, name) in PatternNames)
@@ -166,12 +173,14 @@ public sealed class UiaClient
         {
             ControlType = controlType,
             LocalizedControlType = detailed ? Try(() => el.CurrentLocalizedControlType) : null,
-            Name = Try(() => el.CurrentName),
+            Name = ownName,
             AutomationId = Try(() => el.CurrentAutomationId),
             ClassName = Try(() => el.CurrentClassName),
             FrameworkId = Try(() => el.CurrentFrameworkId),
             HelpText = Try(() => el.CurrentHelpText),
-            LabeledBy = Try(() => el.CurrentLabeledBy?.CurrentName),
+            LabeledBy = labeledBy,
+            NearbyText = nearbyText,
+            FieldIndex = fieldIndex,
             AriaRole = detailed ? Try(() => el.CurrentAriaRole) : null,
             IsPassword = isPassword,
             IsEnabled = Try(() => el.CurrentIsEnabled) != 0,
@@ -191,6 +200,62 @@ public sealed class UiaClient
             RuntimeId = Try(() => string.Join(".", el.GetRuntimeId())),
         };
     }
+
+    /// <summary>
+    /// For a field that Windows gives no name: the caption right before it, and its place among the fields
+    /// around it. Old Win32 dialogs and Adobe's script windows do not tie a caption to its box, and the box
+    /// often sits alone inside an unnamed wrapper — then the wrapper's neighbours are looked at instead.
+    /// Bounded in steps and in time (a slow application costs at most <c>BudgetMs</c>); index 0 = not found out.
+    /// </summary>
+    private (string? Text, int Index) Surroundings(IUIAutomationElement field)
+    {
+        const int TextType = 50020, WindowType = 50032, MaxSiblings = 24, MaxLevels = 3, BudgetMs = 400;
+        var started = Environment.TickCount64;
+        bool InBudget() => Environment.TickCount64 - started < BudgetMs;
+
+        string? text = null;
+        IUIAutomationElement? node = field;
+        for (var level = 0; level < MaxLevels && node is not null; level++)
+        {
+            var current = node;
+            var type = Try(() => current.CurrentControlType);
+            if (type == 0) return (Caption(text), 0);          // could not even be read
+            if (type == WindowType) break;
+            var cls = Try(() => current.CurrentClassName);
+
+            var sameBefore = 0;
+            var neighbours = 0;
+            IUIAutomationElement? sibling = current;
+            for (var i = 0; i < MaxSiblings; i++)
+            {
+                if (!InBudget()) return (Caption(text), 0);
+                var later = sibling;
+                sibling = Try(() => _walker.GetPreviousSiblingElement(later));
+                if (sibling is null) break;
+                neighbours++;
+                var s = sibling;
+                var siblingType = Try(() => s.CurrentControlType);
+                if (siblingType == TextType)
+                {
+                    // The caption is the text right before the box (or right before its wrapper) — not text
+                    // further away, which belongs to something else.
+                    if (text is null && neighbours == 1) text = Try(() => s.CurrentName);
+                }
+                else if (siblingType == type && string.Equals(Try(() => s.CurrentClassName), cls, StringComparison.Ordinal))
+                {
+                    sameBefore++;
+                }
+            }
+            if (neighbours == 0 && Try(() => _walker.GetNextSiblingElement(current)) is not null) neighbours++;
+            if (neighbours > 0) return (Caption(text), sameBefore + 1);
+
+            if (!InBudget()) return (Caption(text), 0);
+            node = Try(() => _walker.GetParentElement(current));   // alone in a wrapper: look around the wrapper
+        }
+        return (Caption(text), 1);   // the only box in its window
+    }
+
+    private static string? Caption(string? text) => string.IsNullOrWhiteSpace(text) ? null : text;
 
     /// <summary>
     /// Re-reads only the value (cheap; used while a field has focus). Never throws:

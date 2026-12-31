@@ -14,6 +14,18 @@ public sealed record UiElementInfo
     public string? FrameworkId { get; init; }              // "Win32", "WinForm", "WPF", "Chrome", "XAML", ...
     public string? HelpText { get; init; }
     public string? LabeledBy { get; init; }                // name of the label element, if any
+
+    /// <summary>
+    /// Only for a field that has no name and no label of its own: the text shown right before it (its
+    /// caption), when Windows exposes one. Used to name the field in the log, never to decide what is stored.
+    /// </summary>
+    public string? NearbyText { get; init; }
+
+    /// <summary>
+    /// Only for a field that has no name and no label of its own: its place among the fields of the same
+    /// kind around it (1 = first). 0 = not looked up.
+    /// </summary>
+    public int FieldIndex { get; init; }
     public string? AriaRole { get; init; }
     public bool IsPassword { get; init; }
     public bool IsEnabled { get; init; } = true;

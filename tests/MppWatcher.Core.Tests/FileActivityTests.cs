@@ -93,6 +93,18 @@ public class FileActivityTests
     }
 
     [Fact]
+    public void Indesign_lock_files_are_ignored()
+    {
+        // InDesign writes "~name~abc123.idlk" next to a document while it is open and deletes it on close.
+        Raw(RawFileChange.Created, "~jane smith - 112 - white~qx7k2f.idlk");
+        Raw(RawFileChange.Changed, "~jane smith - 112 - white~qx7k2f.idlk");
+        Assert.Empty(Done());
+        Raw(RawFileChange.Deleted, "~jane smith - 112 - white~qx7k2f.idlk");
+        Assert.Empty(Done());
+        Assert.True(FileActivityAggregator.IsIgnored(@"C:\Users\jane\Downloads\PS142.IDLK"));
+    }
+
+    [Fact]
     public void Nothing_is_reported_before_the_quiet_time()
     {
         Raw(RawFileChange.Changed, "MA023-main.psd");

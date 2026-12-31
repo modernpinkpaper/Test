@@ -164,6 +164,56 @@ public sealed class UiAutomationTests : IDisposable
         StopCollector();
     }
 
+    /// <summary>
+    /// A window like an old dialog or an Adobe script window ("MPP Print"): its boxes have no name of their
+    /// own, and each sits alone inside a wrapper. Control names are kept short on purpose — a script window
+    /// gives its boxes ids like "1", which say nothing.
+    /// </summary>
+    private static TestWindow NamelessForm() => new("MPP Print", f =>
+    {
+        f.Width = 460;
+        f.Height = 260;
+        Panel Wrapped(string name, int top)
+        {
+            var p = new Panel { Left = 150, Top = top, Width = 240, Height = 30 };
+            p.Controls.Add(new TextBox { Name = name, AccessibleName = "", Left = 0, Top = 0, Width = 220 }); // "" = no accessible name at all
+            return p;
+        }
+        f.Controls.Add(new Label { Text = "Copies:", Left = 15, Top = 20, AutoSize = true });
+        f.Controls.Add(Wrapped("c1", 15));
+        f.Controls.Add(Wrapped("c2", 60));     // no caption before this one
+        f.Controls.Add(new Button { Name = "okButton", Text = "OK", Left = 150, Top = 120, Width = 100, Height = 32 });
+    });
+
+    [Fact]
+    public void A_box_with_no_name_is_logged_under_its_caption_or_its_place_in_the_window()
+    {
+        using var w = NamelessForm();
+        StartCollector();
+        Assert.True(Desktop.BringToFront(w.Handle));
+        Desktop.Click(w.CenterOf("c2"));
+        Desktop.Click(w.CenterOf("c1"));
+        Desktop.TypeText("20");
+        Desktop.Click(w.CenterOf("c2"));            // leaving the first box commits its value
+        Desktop.TypeText("3");
+        Desktop.Click(w.CenterOf("okButton"));      // and this commits the second
+        Assert.True(Desktop.WaitUntil(() => Fields.Any(f => M(f, "value") == "20") && Fields.Any(f => M(f, "value") == "3"), TimeSpan.FromSeconds(10)), "values not captured");
+        StopCollector();
+
+        var copies = Fields.First(f => M(f, "value") == "20");
+        var second = Fields.First(f => M(f, "value") == "3");
+        _out.WriteLine($"copies: label='{M(copies, "label")}' source='{M(copies, "label_source")}' name='{M(copies, "name")}'");
+        _out.WriteLine($"second: label='{M(second, "label")}' source='{M(second, "label_source")}' name='{M(second, "name")}'");
+
+        // The first box sits right after the text "Copies:"; that caption is its label.
+        Assert.Equal("Copies", M(copies, "label"));
+        Assert.Equal("text_before_field", M(copies, "label_source"));
+        // The second has nothing before it but the first box: the window and its place tell it apart.
+        Assert.Equal("MPP Print: box 2", M(second, "label"));
+        Assert.Equal("position_in_window", M(second, "label_source"));
+        // A box that does have a name is logged as before, with no label_source.
+    }
+
     [Fact]
     public void A_field_that_cannot_be_read_any_more_does_not_stop_later_fields()
     {

@@ -94,6 +94,21 @@ public sealed class FileCollectorTests : IDisposable
     }
 
     [Fact]
+    public void A_file_written_into_downloads_by_a_program_is_a_new_file_not_a_download()
+    {
+        // e.g. an InDesign script that saves its files in the Downloads folder: nothing was downloaded.
+        _activity.SetPage(new BrowserPage(1, 42, "https://sellercentral.amazon.com/orders-v3", "sellercentral.amazon.com", "Orders",
+            "Orders - Google Chrome", SiteProfiles.Analyze(new Uri("https://sellercentral.amazon.com/orders-v3"), "Orders"), DateTimeOffset.Now));
+        File.WriteAllText(Path.Combine(Downloads, "JANE SMITH - 112 - WHITE.indd"), "layout");
+        var created = Wait(EventTypes.FileCreated, "JANE SMITH - 112 - WHITE.indd");
+        Assert.Null(created.Metadata["source_page"]);
+        File.WriteAllText(Path.Combine(Downloads, "~jane smith - 112 - white~qx7k2f.idlk"), "lock");
+        Thread.Sleep(1500);
+        Assert.DoesNotContain(_sink.All, e => e.EventType == EventTypes.FileDownloaded);
+        Assert.DoesNotContain(_sink.All, e => e.Metadata["file_name"]?.ToString()?.EndsWith(".idlk") == true);
+    }
+
+    [Fact]
     public void Many_files_at_once_become_one_summary()
     {
         for (var i = 1; i <= 45; i++) File.WriteAllText(Path.Combine(Work, $"MA{i:000}-main.psd"), "x");

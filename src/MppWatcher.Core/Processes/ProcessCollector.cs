@@ -21,7 +21,7 @@ public sealed class ProcessCollector : ICollector
     public ProcessCollector(IProcessSource source) => _source = source;
 
     public string Name => "process";
-    public string Version => "1.0.0";
+    public string Version => "1.1.0";
 
     public void Start(CollectorContext context)
     {

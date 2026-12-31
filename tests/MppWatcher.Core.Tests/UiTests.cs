@@ -283,6 +283,13 @@ public class FocusedFieldTrackerTests
 
 public class UiEventFactoryTests
 {
+    private static void Labelled(UiElementInfo e, string? label, string? source)
+    {
+        var (l, s) = UiEventFactory.FieldLabel(e);
+        Assert.Equal(label, l);
+        Assert.Equal(source, s);
+    }
+
     [Fact]
     public void Field_event_has_structured_metadata()
     {
@@ -298,6 +305,66 @@ public class UiEventFactoryTests
         Assert.Equal("Search", ev.Metadata["label"]!.GetValue<string>());
         Assert.Equal(2, ev.Metadata["context_path"]!.AsArray().Count);
         Assert.Equal("Google Chrome: field \"Search\" = \"personalized stationery\"", EventSummaryFormatter.Summarize(ev));
+    }
+
+    [Fact]
+    public void A_field_with_its_own_name_keeps_it_and_has_no_label_source()
+    {
+        var e = new UiElementInfo { ControlType = "Edit", Name = "Search", AutomationId = "searchInput", NearbyText = "Something else", FieldIndex = 3, WindowTitle = "Keepa" };
+        Labelled(e, "Search", null);
+        var ev = UiEventFactory.FieldValue(e, new UiFieldDecision(true, true, "x", 1, false, "ok"), "focus_left", true, T.Start);
+        Assert.Null(ev.Metadata["label_source"]);
+        Labelled(e with { Name = "", LabeledBy = "Quantity" }, "Quantity", null);
+    }
+
+    [Fact]
+    public void A_field_with_no_name_is_logged_under_the_caption_before_it()
+    {
+        var e = new UiElementInfo { ControlType = "Edit", AutomationId = "1", ClassName = "Edit", FrameworkId = "Win32", NearbyText = " Copies: ", FieldIndex = 1, WindowTitle = "MPP Print" };
+        Labelled(e, "Copies", "text_before_field");
+        var ev = UiEventFactory.FieldValue(e, new UiFieldDecision(true, true, "20", 2, false, "ok"), "focus_left", true, T.Start);
+        Assert.Equal("Copies", ev.Metadata["label"]!.GetValue<string>());
+        Assert.Equal("text_before_field", ev.Metadata["label_source"]!.GetValue<string>());
+        Assert.Null(ev.Metadata["name"]);   // the field's own name stays empty: the label is how it is logged, not what it is called
+    }
+
+    [Fact]
+    public void A_field_with_no_name_and_no_caption_is_logged_by_window_and_place()
+    {
+        // What an Adobe script window gives: an Edit with automation id "1" and nothing else.
+        var e = new UiElementInfo { ControlType = "Edit", AutomationId = "1", ClassName = "Edit", FrameworkId = "Win32", FieldIndex = 1, WindowTitle = "MPP Print" };
+        Labelled(e, "MPP Print: box 1", "position_in_window");
+        Labelled(e with { FieldIndex = 2, NearbyText = "   " }, "MPP Print: box 2", "position_in_window");
+        Labelled(e with { FieldIndex = 2, WindowTitle = null }, "box 2", "position_in_window");
+        var ev = UiEventFactory.FieldValue(e with { ApplicationName = "InDesign" }, new UiFieldDecision(true, true, "20", 2, false, "ok"), "focus_left", false, T.Start);
+        Assert.Equal("InDesign: field \"MPP Print: box 1\" = \"20\"", EventSummaryFormatter.Summarize(ev));
+
+        var longTitle = new string('x', 90) + ".indd @ 100%";
+        var (label, source) = UiEventFactory.FieldLabel(e with { WindowTitle = longTitle });
+        Assert.Equal("position_in_window", source);
+        Assert.EndsWith("…: box 1", label);
+        Assert.True(label!.Length < 80);
+    }
+
+    [Theory]
+    [InlineData("myo-table-sort-order", "myo-table-sort-order")]
+    [InlineData("ucmSpApp:spPlacement", "ucmSpApp:spPlacement")]
+    [InlineData("1", null)]
+    [InlineData(":r21:", null)]
+    [InlineData("input", null)]
+    [InlineData("b2", null)]
+    public void A_web_field_with_no_name_is_logged_under_its_id_when_that_reads_like_a_name(string id, string? expected)
+    {
+        var e = new UiElementInfo { ControlType = "ComboBox", AutomationId = id, FrameworkId = "Chrome" };
+        Labelled(e, expected, expected is null ? null : "automation_id");
+    }
+
+    [Fact]
+    public void A_field_nothing_is_known_about_has_no_label()
+    {
+        var ev = UiEventFactory.FieldValue(new UiElementInfo { ControlType = "Edit" }, new UiFieldDecision(true, true, "x", 1, false, "ok"), "focus_left", true, T.Start);
+        Assert.Null(ev.Metadata["label"]);
+        Assert.Null(ev.Metadata["label_source"]);
     }
 
     [Fact]

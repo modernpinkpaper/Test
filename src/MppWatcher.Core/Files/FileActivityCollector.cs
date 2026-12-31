@@ -22,13 +22,12 @@ public sealed class FileActivityCollector : ICollector
     private CollectorContext? _ctx;
     private FileActivityAggregator? _aggregator;
     private Timer? _timer;
-    private string _downloads = "";
     private long _raw, _reported, _bulk, _watcherErrors;
 
     public FileActivityCollector(ActivityContext activity) => _activity = activity;
 
     public string Name => "files";
-    public string Version => "1.0.0";
+    public string Version => "1.1.0";
 
     public IReadOnlyList<string> WatchedFolders => _watchers.Select(w => w.Path).ToList();
 
@@ -37,7 +36,6 @@ public sealed class FileActivityCollector : ICollector
         _ctx = context;
         var cfg = context.Config.Current.Collectors.Files;
         _aggregator = new FileActivityAggregator(() => TimeSpan.FromMilliseconds(context.Config.Current.Collectors.Files.QuietMs));
-        _downloads = Normalize(Environment.ExpandEnvironmentVariables(cfg.DownloadsFolder));
 
         foreach (var folder in cfg.WatchedFolders.Select(f => Normalize(Environment.ExpandEnvironmentVariables(f))).Distinct(StringComparer.OrdinalIgnoreCase))
         {
@@ -121,12 +119,13 @@ public sealed class FileActivityCollector : ICollector
     {
         var type = a.Kind switch
         {
-            FileActivityKind.Created when IsInDownloads(a.Path) => EventTypes.FileDownloaded,
             FileActivityKind.Created => EventTypes.FileCreated,
             FileActivityKind.Saved => EventTypes.FileSaved,
             FileActivityKind.Renamed => EventTypes.FileRenamed,
             FileActivityKind.Moved => EventTypes.FileMoved,
             FileActivityKind.Deleted => EventTypes.FileDeleted,
+            // A download is only what a browser downloaded (its temp file became the real file). A file that a
+            // program or script wrote into the Downloads folder is a new file like anywhere else.
             FileActivityKind.Downloaded => EventTypes.FileDownloaded,
             _ => EventTypes.FileSaved,
         };
@@ -205,9 +204,6 @@ public sealed class FileActivityCollector : ICollector
         if (!inside.StartsWith('\\')) inside = "\\" + inside;
         return WildcardMatcher.MatchesAny(inside, patterns);
     }
-
-    private bool IsInDownloads(string path) =>
-        _downloads.Length > 0 && path.StartsWith(_downloads + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
 
     private static string Normalize(string folder)
     {

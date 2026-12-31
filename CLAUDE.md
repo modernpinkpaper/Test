@@ -239,3 +239,30 @@ detection, per-order dwell time, clicks-per-order, cross-person diffs).
   now worth a look. Note: when any Windows test fails, the package steps are skipped and no
   `MTLog-win-x64` artifact is built.
 - Never put a model identifier in commits, PRs, or any repo artifact.
+
+## What changed in the data, by version (read before comparing days across an upgrade)
+- **0.2.0** — typed text (`ui_field_value`) no longer stops after a pop-up closes, and a frozen click/typing
+  worker is replaced. Long and multi-line text is stored in full (up to 4,000 characters). New trigger
+  `cleared` (text that was in a box right before it was emptied, e.g. a chat message sent with Enter).
+  Before 0.2.0 a PC could log no typed text for days; a day with clicks but no `ui_field_value` on 0.1.0
+  is that bug, not a person who typed nothing.
+- **0.2.1**
+  - `file_downloaded` now means a browser really downloaded the file (its temp file became the real file).
+    On 0.1.0/0.2.0 every new file in the Downloads folder was called a download — including the `.indd`
+    and `.jpg` files the InDesign scripts write there — so older "download" counts are mostly not downloads.
+    Those files are `file_created` now.
+  - InDesign lock files (`*.idlk`) are no longer logged (they were about 2% of all events).
+  - `HPPrinterHealthMonitor` process starts/exits are no longer logged. Other Windows helpers
+    (`SoftLandingTask`, `LocationNotificationWindows`, ...) still are — the owner chose to keep them.
+  - `ui_field_value` for a box with no name now has a `label` plus `label_source`
+    (`text_before_field`, `automation_id` or `position_in_window`). The "MPP Print" window is the pop-up of
+    the InDesign print script; it has one number box (values seen: 1, 9, 10, 19, 20, 29, 30 ... — it reads
+    like the number of copies, and a print job follows within seconds). On 0.1.0/0.2.0 that box has
+    `label: null`.
+  - The `local_api` entry of `watcher_heartbeat` says why script events were refused: `rejected_reasons`,
+    `rejected_event_types`, `last_rejection`. Before 0.2.1 only the total (`rejected`) is in the logs; the
+    reason is in `diagnostics-*.log` on that PC.
+- Left as they are on purpose (owner's decision, 2026-12-30): typed values on the time-clock page are
+  stored like any other typed value; printer toner warnings are logged every time the driver raises them
+  (most appear within a minute of a print job and clear by themselves while the job finishes OK — do not
+  read them as a printer being out of toner); print jobs have no reliable page count.

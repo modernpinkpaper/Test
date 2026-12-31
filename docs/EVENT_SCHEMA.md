@@ -104,7 +104,8 @@ The **finished** value of a text field or drop-down. Never keystrokes.
 
 | metadata | |
 |---|---|
-| `label` | the field's label (labeled-by), else its name — e.g. `Search`, `SKU` |
+| `label` | the field's label (labeled-by), else its name — e.g. `Search`, `SKU`. A box that has neither (old Win32 dialogs, Adobe script windows such as the `MPP Print` pop-up, some web forms) is still given a label since 0.2.1 — see `label_source` |
+| `label_source` | absent when `label` is the field's own label or name. Otherwise where the label came from: `text_before_field` (the caption shown right before the box, e.g. `Copies`), `automation_id` (the id the page or program gave the box, when it reads like a name, e.g. `myo-table-sort-order`) or `position_in_window` (the window and the box's place among the boxes around it, e.g. `MPP Print: box 1`). `name` stays empty for such a box |
 | `value` | the value, e.g. `personalized stationery` (URLs are sanitized) |
 | `value_omitted`, `value_omitted_reason` | value not stored because it is too long or multi-line for the current settings (`store_long_text`, `max_value_length`, `long_text_max_length`); only `value_length` is kept |
 | `value_length` | characters |
@@ -180,7 +181,7 @@ real action; temp/lock files ignored. **File contents are never read.**
 | `file_renamed` | renamed in the same folder (`old_path`, `old_file_name`) |
 | `file_moved` | moved between watched folders (`old_path`) |
 | `file_deleted` | deleted |
-| `file_downloaded` | finished download in the Downloads folder (browser temp file renamed to the real name) |
+| `file_downloaded` | a browser finished a download (its temp file was renamed to the real name), in any watched folder. Since 0.2.1 a file that a program or script writes into the Downloads folder is `file_created`, not a download. InDesign lock files (`*.idlk`) are not reported at all. |
 | `file_opened` | Windows added the file to Recent Items (most programs do this when opening a file) |
 | `file_bulk_activity` | more than `bulk_threshold` actions at once (e.g. unzip): `total`, `counts`, `folders`, `sample_files`, `sku_candidates` |
 
@@ -222,7 +223,7 @@ Noise such as `svchost` is ignored (configurable). Apps with many helper process
 |---|---|
 | `watcher_started` | `watcher_version`, `os_version`, `config_path`, `config_hash`, `config_error`, `collectors_enabled`, `database_path`, `fallback_events_imported`, `mode` |
 | `watcher_stopped` | `reason`, `uptime_seconds`, `events_written` |
-| `watcher_heartbeat` | every 15 min: `memory_mb`, `cpu_seconds_total`, `events_written`, `events_pending_upload`, `queue_length`, `collectors[]`. The `ui_automation` entry also has `errors`, `last_error` (latest failed step), `worker_restarts` and `last_stall` (the worker froze inside a call into another program and was replaced) — see TROUBLESHOOTING.md |
+| `watcher_heartbeat` | every 15 min: `memory_mb`, `cpu_seconds_total`, `events_written`, `events_pending_upload`, `queue_length`, `collectors[]`. The `ui_automation` entry also has `errors`, `last_error` (latest failed step), `worker_restarts` and `last_stall` (the worker froze inside a call into another program and was replaced) — see TROUBLESHOOTING.md. The `local_api` entry has `accepted` and `rejected`, and since 0.2.1, once something was refused: `rejected_reasons` (count per reason, e.g. `"409 duplicate request (replay)": 12`), `rejected_event_types` (count per event type, only for requests that carried a valid signature) and `last_rejection` (time, status and reason of the latest one; never the content of a request) |
 | `collector_status` | `collector_name`, `status` (`running`, `failed`, `disabled_after_repeated_failures` — off for an hour, then started again), `error` |
 | `config_changed` | `config_hash` |
 

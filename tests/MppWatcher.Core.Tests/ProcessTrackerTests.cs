@@ -22,6 +22,19 @@ public class ProcessTrackerTests
     }
 
     [Fact]
+    public void Built_in_noise_is_ignored_even_with_an_older_ignore_list()
+    {
+        // A PC set up before 0.2.1 keeps its config.json, whose list does not know the HP health monitor.
+        var old = new ProcessCollectorConfig { IgnoreProcesses = new() { "svchost" } };
+        var t = new ProcessTracker(() => old);
+        t.Update(new[] { P(1, "chrome") }, T.Start);
+        var (_, changes) = t.Update(new[] { P(1, "chrome"), P(7, "HPPrinterHealthMonitor", window: false), P(8, "hpprinterhealthmonitor.exe", window: false) }, T.Start.AddMinutes(1));
+        Assert.Empty(changes);
+        var (_, later) = t.Update(new[] { P(1, "chrome"), P(9, "SoftLandingTask", window: false) }, T.Start.AddMinutes(2));
+        Assert.Equal("SoftLandingTask", Assert.IsType<ProcessChange.Started>(Assert.Single(later)).Process.Name); // Windows' own helpers are still logged
+    }
+
+    [Fact]
     public void Reports_starts_and_exits_with_run_time()
     {
         var t = new ProcessTracker(() => _cfg);

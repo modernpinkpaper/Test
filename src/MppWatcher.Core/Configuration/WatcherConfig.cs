@@ -110,7 +110,11 @@ public sealed class FileCollectorConfig
         @"%USERPROFILE%\Desktop", @"%USERPROFILE%\Documents", @"%USERPROFILE%\Downloads", @"%USERPROFILE%\Pictures",
     };
 
-    /// <summary>New files here count as downloads.</summary>
+    /// <summary>
+    /// Not used since 0.2.1 (kept so existing config files still load). A file is a download only when a
+    /// browser downloaded it — its temp file became the real file — in any watched folder; a file that a
+    /// program or script writes into the Downloads folder is a new file like anywhere else.
+    /// </summary>
     [JsonPropertyName("downloads_folder")] public string DownloadsFolder { get; set; } = @"%USERPROFILE%\Downloads";
 
     /// <summary>Paths never reported (in addition to privacy.blocked_folders). Wildcards allowed.</summary>

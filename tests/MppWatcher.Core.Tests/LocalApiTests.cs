@@ -148,6 +148,47 @@ public sealed class LocalApiCollectorTests : IDisposable
     }
 
     [Fact]
+    public async Task Refusals_are_counted_by_reason_in_the_stats()
+    {
+        using var http = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{_api.Port}") };
+        Assert.False(_api.GetStats().ContainsKey("rejected_reasons"));
+
+        var body = """{"event_type":"indesign_selection","script_name":"MPP InDesign Logger","data":{"items":1}}""";
+        var ts = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString();
+        HttpRequestMessage Signed(string signature)
+        {
+            var req = new HttpRequestMessage(HttpMethod.Post, "/v1/events") { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+            req.Headers.Add("X-MPP-Timestamp", ts);
+            req.Headers.Add("X-MPP-Signature", signature);
+            return req;
+        }
+        var good = ApiRequestValidator.Sign(Encoding.UTF8.GetBytes(_secret), ts, body);
+        Assert.Equal(HttpStatusCode.Accepted, (await http.SendAsync(Signed(good))).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await http.SendAsync(Signed(good))).StatusCode);          // same event in the same second
+        Assert.Equal(HttpStatusCode.Conflict, (await http.SendAsync(Signed(good))).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await http.SendAsync(Signed(new string('0', 64)))).StatusCode); // wrong secret
+
+        var stats = _api.GetStats();
+        Assert.Equal(1L, stats["accepted"]);
+        Assert.Equal(3L, stats["rejected"]);
+        var reasons = (System.Text.Json.Nodes.JsonObject)stats["rejected_reasons"];
+        Assert.Equal(2, reasons["409 duplicate request (replay)"]!.GetValue<long>());
+        Assert.Equal(1, reasons["401 bad signature"]!.GetValue<long>());
+        var types = (System.Text.Json.Nodes.JsonObject)stats["rejected_event_types"];
+        Assert.Equal(2, types["indesign_selection"]!.GetValue<long>());   // only counted when the signature was right
+        Assert.Contains("401 bad signature", stats["last_rejection"].ToString());
+        Assert.DoesNotContain("items", stats["last_rejection"].ToString());     // never the content of a request
+    }
+
+    [Theory]
+    [InlineData(401, "bad signature", "401 bad signature")]
+    [InlineData(400, "invalid JSON: 'x' is an invalid start of a value. Path: $ | LineNumber: 0", "400 invalid JSON")]
+    [InlineData(400, "unknown fields: foo, bar (put extra details in \"data\")", "400 unknown fields")]
+    [InlineData(403, "requests from web pages are not accepted; use GM_xmlhttpRequest", "403 requests from web pages are not accepted")]
+    public void Refusal_reasons_are_grouped_by_their_fixed_part(int status, string message, string key) =>
+        Assert.Equal(key, LocalApiCollector.ReasonKey(status, message));
+
+    [Fact]
     public void Per_user_secret_is_created_when_none_is_configured()
     {
         var file = Path.Combine(_dir.Path, "own-secret.txt");

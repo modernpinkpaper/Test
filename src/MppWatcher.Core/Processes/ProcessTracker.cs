@@ -87,8 +87,21 @@ public sealed class ProcessTracker
 
     public int KnownCount => _known.Count;
 
-    private static bool IsIgnored(string name, ProcessCollectorConfig cfg) =>
-        WildcardMatcher.MatchesAny(name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? name[..^4] : name, cfg.IgnoreProcesses);
+    /// <summary>
+    /// Always ignored, on top of <c>ignore_processes</c>. An upgrade keeps the config.json of a PC — with the
+    /// ignore list it was installed with — so a name added to the default list later would never reach the
+    /// PCs that are already set up. Names here do.
+    /// </summary>
+    public static readonly IReadOnlyList<string> AlwaysIgnored = new[]
+    {
+        "HPPrinterHealthMonitor",   // HP Print and Scan Doctor's background check; starts every few minutes
+    };
+
+    private static bool IsIgnored(string name, ProcessCollectorConfig cfg)
+    {
+        var bare = name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? name[..^4] : name;
+        return WildcardMatcher.MatchesAny(bare, AlwaysIgnored) || WildcardMatcher.MatchesAny(bare, cfg.IgnoreProcesses);
+    }
 
     private static string Key(ProcessInfo p) => p.ProcessId + ":" + (p.StartTime?.UtcTicks.ToString() ?? p.Name);
 

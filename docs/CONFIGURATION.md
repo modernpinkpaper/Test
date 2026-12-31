@@ -46,7 +46,7 @@ read but not edit it). Full default file: [config/config.example.json](../config
 |---|---|---|
 | `enabled` | `true` | Program start/exit tracking. |
 | `scan_interval_seconds` | `15` | |
-| `ignore_processes` | system list | Wildcards allowed. |
+| `ignore_processes` | system list | Wildcards allowed. A few names are always ignored on top of this list (since 0.2.1: `HPPrinterHealthMonitor`), so they also apply to PCs that keep an older config.json. |
 | `collapse_multi_instance` | `true` | Treat Chrome's many processes as one app. |
 
 ## `collectors.ui_automation` (Phase 2)
@@ -81,7 +81,7 @@ read but not edit it). Full default file: [config/config.example.json](../config
 |---|---|---|
 | `enabled` | `true` | File actions in watched folders. |
 | `watched_folders` | Desktop, Documents, Downloads, Pictures | With subfolders. Add e.g. `"D:\\Designs"`. |
-| `downloads_folder` | `%USERPROFILE%\\Downloads` | New files here are `file_downloaded`. |
+| `downloads_folder` | `%USERPROFILE%\\Downloads` | Not used since 0.2.1. A file is `file_downloaded` only when a browser downloaded it (in any watched folder); a file a program or script writes into Downloads is `file_created`. |
 | `ignore_paths` | `*\\AppData\\*`, `.git`, `node_modules`, recycle bin | Matched against the part of the path inside a watched folder. |
 | `quiet_ms` | `2000` | Wait after the last notice (one event per save). |
 | `bulk_threshold` | `50` | More actions at once → one `file_bulk_activity`. |

@@ -17,13 +17,13 @@ public sealed record FileActivity(FileActivityKind Kind, string Path, string? Ol
 ///  - Office/Adobe "safe save" (write temp, delete/rename original, rename temp) → one Saved
 ///  - Chrome/Edge/Firefox downloads (.crdownload/.part renamed to the real name) → one Downloaded
 ///  - Explorer move between watched folders (delete + create, same name) → one Moved
-///  - temp and lock files (~$Book.xlsx, *.tmp, .~lock#) → ignored
+///  - temp and lock files (~$Book.xlsx, *.tmp, .~lock#, InDesign's *.idlk) → ignored
 /// Pure logic; the Windows layer feeds it FileSystemWatcher notices.
 /// </summary>
 public sealed class FileActivityAggregator
 {
     private static readonly Regex IgnoredName = new(
-        @"^(~\$.*|~.*\.tmp|.*\.(tmp|temp|crdownload|part|partial|download|swp|lock)|\.~lock\..*#|desktop\.ini|thumbs\.db|\.ds_store|[0-9A-F]{8}|~WRL\d+\.tmp|ps\w+\.tmp)$",
+        @"^(~\$.*|~.*\.tmp|.*\.(tmp|temp|crdownload|part|partial|download|swp|lock|idlk)|\.~lock\..*#|desktop\.ini|thumbs\.db|\.ds_store|[0-9A-F]{8}|~WRL\d+\.tmp|ps\w+\.tmp)$",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private static readonly Regex DownloadTemp = new(@"\.(crdownload|part|partial|download)$", RegexOptions.IgnoreCase | RegexOptions.Compiled);

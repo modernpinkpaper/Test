@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using MppWatcher.Core.Events;
 
 namespace MppWatcher.Core.Ui;
@@ -8,14 +9,16 @@ namespace MppWatcher.Core.Ui;
 public static class UiEventFactory
 {
     public const string CollectorName = "ui_automation";
-    public const string CollectorVersion = "1.1.0";
+    public const string CollectorVersion = "1.2.0";
 
     public static WatchEvent FieldValue(UiElementInfo e, UiFieldDecision d, string trigger, bool edited, DateTimeOffset at,
         string? previousValue = null, string? inputSource = null)
     {
         var ev = Base(EventTypes.UiFieldValue, e, at);
         var m = ev.Metadata;
-        m["label"] = UiCapturePolicy.CleanName(e.LabeledBy) ?? UiCapturePolicy.CleanName(e.Name);
+        var (label, labelSource) = FieldLabel(e);
+        m["label"] = label;
+        if (labelSource is not null) m["label_source"] = labelSource; // absent = the field's own name or label
         if (d.IncludeValue)
         {
             m["value"] = d.Value;
@@ -36,6 +39,41 @@ public static class UiEventFactory
         if (!edited) m["focus_detected_late"] = true; // Windows did not announce the focus; value may have been there before
         ev.DedupFingerprint = $"{e.ProcessName}|{e.AutomationId}|{e.Name}|{d.Value}";
         return ev;
+    }
+
+    // A web page id worth showing as a name: "myo-table-sort-order", not "1", ":r21:" or "input".
+    private static readonly Regex MeaningfulId = new(@"^[A-Za-z][A-Za-z0-9_.:\-]{4,79}$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    private static readonly HashSet<string> GenericIds = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "input", "select", "textarea", "textbox", "field", "value", "search", "combobox", "editor",
+    };
+
+    /// <summary>
+    /// The name a field is logged under, and where that name came from. Its own name or label when it has
+    /// one (source null). Many boxes have none — old Win32 dialogs, Adobe script windows, some web forms —
+    /// and a value with no name cannot be told from the next one, so in that order:
+    ///   "text_before_field"  the caption shown right before the box;
+    ///   "automation_id"      the id the page or program gave it, when it reads like a name;
+    ///   "position_in_window" the window and the box's place among the boxes around it ("MPP Print: box 1").
+    /// </summary>
+    public static (string? Label, string? Source) FieldLabel(UiElementInfo e)
+    {
+        var own = UiCapturePolicy.CleanName(e.LabeledBy) ?? UiCapturePolicy.CleanName(e.Name);
+        if (own is not null) return (own, null);
+
+        var near = UiCapturePolicy.CleanName(e.NearbyText)?.TrimEnd(':', ' ');
+        if (!string.IsNullOrEmpty(near)) return (near, "text_before_field");
+
+        if (e.AutomationId is { } id && MeaningfulId.IsMatch(id) && !GenericIds.Contains(id)) return (id, "automation_id");
+
+        if (e.FieldIndex > 0)
+        {
+            var box = "box " + e.FieldIndex;
+            var window = UiCapturePolicy.CleanName(e.WindowTitle);
+            return (window is null ? box : Short(window, 60) + ": " + box, "position_in_window");
+        }
+        return (null, null);
     }
 
     public static WatchEvent Action(UiElementInfo e, UiActionDecision d, string trigger, DateTimeOffset at)
@@ -93,6 +131,8 @@ public static class UiEventFactory
         Line("Control type", e.ControlType + (e.LocalizedControlType is { } l && !l.Equals(e.ControlType, StringComparison.OrdinalIgnoreCase) ? $"  ({l})" : ""));
         Line("Accessible name", e.Name);
         Line("Label (labeled-by)", e.LabeledBy);
+        var (loggedAs, loggedFrom) = FieldLabel(e);
+        if (loggedFrom is not null) Line("Logged as", $"{loggedAs}  (from {loggedFrom})");
         Line("Automation ID", e.AutomationId);
         Line("Class name", e.ClassName);
         Line("Framework", e.FrameworkId);
