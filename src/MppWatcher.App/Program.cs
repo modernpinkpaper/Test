@@ -101,13 +101,18 @@ internal static class Program
             return 0;
         }
         running.Dispose();
-        if (EventWaitHandle.TryOpenExisting(StopEventName, out var stop))
-        {
-            using (stop) stop.Set();
-        }
+        var signalled = false;
         var deadline = DateTime.UtcNow.AddSeconds(20);
         while (DateTime.UtcNow < deadline)
         {
+            // An agent that is still starting holds its mutex but has not created its stop signal yet. Keep
+            // trying until the signal is there: asked only once, a stop in that first second was lost, and
+            // this waited 20 s for an agent that never heard it.
+            if (!signalled && EventWaitHandle.TryOpenExisting(StopEventName, out var stop))
+            {
+                using (stop) stop.Set();
+                signalled = true;
+            }
             if (!Mutex.TryOpenExisting(AgentMutexName, out var m)) { WriteConsole("MT Log stopped."); return 0; }
             m.Dispose();
             Thread.Sleep(250);

@@ -211,22 +211,17 @@ public sealed class UiaClient
     {
         const int BudgetMs = 400;
         var deadline = Environment.TickCount64 + BudgetMs;
-        var found = LookAround(field, deadline, out var isolated);
-        if (!isolated) return found;
-
-        // An element handed over with a focus notice sometimes cannot be walked from at all (no parent, no
-        // neighbours). The same box asked for by its window handle can.
+        // A box that is a window of its own (every Win32 edit box is) is asked for again by its handle: the
+        // element that arrives with a focus notice does not always show its parent and neighbours; this one does.
         var hwnd = Try(() => field.CurrentNativeWindowHandle);
-        var again = hwnd == IntPtr.Zero ? null : Try(() => _uia.ElementFromHandle(hwnd));
-        return again is null ? found : LookAround(again, deadline, out _);
+        var byHandle = hwnd == IntPtr.Zero ? null : Try(() => _uia.ElementFromHandle(hwnd));
+        return LookAround(byHandle ?? field, deadline);
     }
 
-    /// <param name="isolated">True when the tree around the element could not be seen at all: no neighbours and no parent.</param>
-    private (string? Text, int Index) LookAround(IUIAutomationElement field, long deadline, out bool isolated)
+    private (string? Text, int Index) LookAround(IUIAutomationElement field, long deadline)
     {
         const int TextType = 50020, WindowType = 50032, MaxSiblings = 24, MaxLevels = 3;
         bool InBudget() => Environment.TickCount64 < deadline;
-        isolated = false;
 
         string? text = null;
         IUIAutomationElement? node = field;
@@ -266,7 +261,6 @@ public sealed class UiaClient
 
             if (!InBudget()) return (Caption(text), 0);
             node = Try(() => _walker.GetParentElement(current));   // alone in a wrapper: look around the wrapper
-            if (node is null && level == 0) isolated = true;
         }
         return (Caption(text), 1);   // the only box in its window
     }
