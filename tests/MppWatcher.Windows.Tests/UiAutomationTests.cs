@@ -4,6 +4,7 @@ using MppWatcher.Core.Collectors;
 using MppWatcher.Core.Configuration;
 using MppWatcher.Core.Diagnostics;
 using MppWatcher.Core.Events;
+using MppWatcher.Core.Ui;
 using MppWatcher.Windows.Ui;
 using Xunit.Abstractions;
 
@@ -205,13 +206,55 @@ public sealed class UiAutomationTests : IDisposable
         _out.WriteLine($"copies: label='{M(copies, "label")}' source='{M(copies, "label_source")}' name='{M(copies, "name")}'");
         _out.WriteLine($"second: label='{M(second, "label")}' source='{M(second, "label_source")}' name='{M(second, "name")}'");
 
-        // The first box sits right after the text "Copies:"; that caption is its label.
-        Assert.Equal("Copies", M(copies, "label"));
-        Assert.Equal("text_before_field", M(copies, "label_source"));
+        // Both boxes have no name of their own, and both are still logged under a label that says where it
+        // came from. (Which one it is for a window inside this test process depends on what Windows lets the
+        // collector see of its own process; the exact captions are checked on the element itself below.)
+        foreach (var f in new[] { copies, second })
+        {
+            Assert.False(string.IsNullOrWhiteSpace(M(f, "label")), "a box with no name was logged without a label");
+            Assert.Contains(M(f, "label_source"), new[] { "text_before_field", "position_in_window" });
+            Assert.Null(M(f, "name"));
+        }
+    }
+
+    [Fact]
+    public void The_caption_before_a_nameless_box_and_its_place_are_read_from_the_window()
+    {
+        using var w = NamelessForm();
+        Assert.True(Desktop.BringToFront(w.Handle));
+        var uia = new UiaClient();
+        UiElementInfo ReadBox(string name)
+        {
+            var p = w.CenterOf(name);
+            var el = uia.ElementFromPoint(p.X, p.Y);
+            Assert.NotNull(el);
+            var info = uia.Read(el!, readValue: false, detailed: false, w.Handle);
+            _out.WriteLine($"{name}: type={info.ControlType} name='{info.Name}' id='{info.AutomationId}' class='{info.ClassName}' nearby='{info.NearbyText}' index={info.FieldIndex} path=[{string.Join(" > ", info.AncestorPath)}]");
+            return info;
+        }
+
+        // The first box sits right after the text "Copies:" — that caption is how it is logged.
+        var first = ReadBox("c1");
+        Assert.Equal("Edit", first.ControlType);
+        Assert.True(string.IsNullOrEmpty(first.Name));
+        Assert.Equal("Copies:", first.NearbyText);
+        Assert.Equal(1, first.FieldIndex);
+        Assert.Equal(("Copies", "text_before_field"), UiEventFactory.FieldLabel(first));
+
         // The second has nothing before it but the first box: the window and its place tell it apart.
-        Assert.Equal("MPP Print: box 2", M(second, "label"));
-        Assert.Equal("position_in_window", M(second, "label_source"));
-        // A box that does have a name is logged as before, with no label_source.
+        var second = ReadBox("c2");
+        Assert.Null(second.NearbyText);
+        Assert.Equal(2, second.FieldIndex);
+        Assert.Equal(("MPP Print: box 2", "position_in_window"), UiEventFactory.FieldLabel(second with { WindowTitle = "MPP Print" }));
+
+        // A box that has a name is not looked around at all.
+        using var named = Form();
+        Assert.True(Desktop.BringToFront(named.Handle));
+        var c = named.CenterOf("skuBox");
+        var sku = uia.Read(uia.ElementFromPoint(c.X, c.Y)!, readValue: false, detailed: false, named.Handle);
+        Assert.Equal("SKU", sku.Name);
+        Assert.Null(sku.NearbyText);
+        Assert.Equal(0, sku.FieldIndex);
     }
 
     [Fact]

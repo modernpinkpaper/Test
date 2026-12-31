@@ -209,9 +209,24 @@ public sealed class UiaClient
     /// </summary>
     private (string? Text, int Index) Surroundings(IUIAutomationElement field)
     {
-        const int TextType = 50020, WindowType = 50032, MaxSiblings = 24, MaxLevels = 3, BudgetMs = 400;
-        var started = Environment.TickCount64;
-        bool InBudget() => Environment.TickCount64 - started < BudgetMs;
+        const int BudgetMs = 400;
+        var deadline = Environment.TickCount64 + BudgetMs;
+        var found = LookAround(field, deadline, out var isolated);
+        if (!isolated) return found;
+
+        // An element handed over with a focus notice sometimes cannot be walked from at all (no parent, no
+        // neighbours). The same box asked for by its window handle can.
+        var hwnd = Try(() => field.CurrentNativeWindowHandle);
+        var again = hwnd == IntPtr.Zero ? null : Try(() => _uia.ElementFromHandle(hwnd));
+        return again is null ? found : LookAround(again, deadline, out _);
+    }
+
+    /// <param name="isolated">True when the tree around the element could not be seen at all: no neighbours and no parent.</param>
+    private (string? Text, int Index) LookAround(IUIAutomationElement field, long deadline, out bool isolated)
+    {
+        const int TextType = 50020, WindowType = 50032, MaxSiblings = 24, MaxLevels = 3;
+        bool InBudget() => Environment.TickCount64 < deadline;
+        isolated = false;
 
         string? text = null;
         IUIAutomationElement? node = field;
@@ -251,6 +266,7 @@ public sealed class UiaClient
 
             if (!InBudget()) return (Caption(text), 0);
             node = Try(() => _walker.GetParentElement(current));   // alone in a wrapper: look around the wrapper
+            if (node is null && level == 0) isolated = true;
         }
         return (Caption(text), 1);   // the only box in its window
     }
