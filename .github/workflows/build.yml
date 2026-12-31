@@ -110,7 +110,7 @@ jobs:
         run: |
           $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
-          & $iscc /Q /DAppVersion=0.1.0 installer\MTLogSetup.iss
+          & $iscc /Q /DAppVersion=0.2.0 installer\MTLogSetup.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-Item setup-output\MTLogSetup.exe | Format-List Name, Length
       - name: Setup exe test (silent install, upgrade, uninstall from Apps)
@@ -129,7 +129,7 @@ jobs:
           Check ($null -ne (Get-ScheduledTask -TaskName 'MT Log' -ErrorAction SilentlyContinue)) 'logon task registered'
           Check ((Get-Service MTLogService).Status -eq 'Running') 'watchdog running'
           Check (Test-Path $uninstallKey) 'listed in Add or remove programs'
-          Check ((Get-ItemProperty $uninstallKey).DisplayVersion -eq '0.1.0') 'version shown in Apps'
+          Check ((Get-ItemProperty $uninstallKey).DisplayVersion -eq '0.2.0') 'version shown in Apps'
           $running = $false
           for ($i = 0; $i -lt 60 -and -not $running; $i++) { Start-Sleep -Seconds 1; $running = [bool](Get-CimInstance Win32_Process -Filter "Name='MTLog.exe'" | Where-Object { $_.CommandLine -notmatch '--service' }) }
           Check $running 'watcher running after setup'

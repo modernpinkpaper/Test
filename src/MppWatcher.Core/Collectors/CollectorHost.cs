@@ -10,12 +10,16 @@ public enum CollectorState { NotStarted, Running, Failed, Stopped }
 /// Starts and stops collectors and keeps them apart: an exception in one collector is
 /// logged and reported as a collector_status event, and the others keep running.
 /// A collector can report a runtime failure through <see cref="ReportFailure"/>; the host
-/// then restarts it with a growing delay (up to <see cref="MaxRestarts"/> times per hour).
+/// then restarts it with a growing delay (up to <see cref="MaxRestarts"/> times per hour, then
+/// once more after <see cref="RetryAfterDisabled"/>).
 /// </summary>
 public sealed class CollectorHost
 {
     public const string HostName = "watcher";
     public const int MaxRestarts = 5;
+
+    /// <summary>After <see cref="MaxRestarts"/> failures in an hour the collector rests this long and is then started again.</summary>
+    public static readonly TimeSpan RetryAfterDisabled = TimeSpan.FromHours(1);
 
     private readonly List<Entry> _entries = new();
     private readonly CollectorContext _context;
@@ -97,19 +101,24 @@ public sealed class CollectorHost
     private void ScheduleRestart(Entry entry)
     {
         var now = _context.Clock.Now;
+        TimeSpan delay;
         lock (_gate)
         {
             entry.RestartTimes.RemoveAll(t => now - t > TimeSpan.FromHours(1));
             if (_stopping) return;
             if (entry.RestartTimes.Count >= MaxRestarts)
             {
-                _context.Log.Error(entry.Collector.Name, $"Collector failed {MaxRestarts} times in an hour; leaving it off until the watcher restarts");
+                // Not for ever: a collector left off until the next watcher restart can stay off for weeks.
+                _context.Log.Error(entry.Collector.Name, $"Collector failed {MaxRestarts} times in an hour; leaving it off for {RetryAfterDisabled.TotalMinutes:0} minutes, then trying again");
                 EmitStatus(entry.Collector, "disabled_after_repeated_failures", null);
-                return;
+                delay = RetryAfterDisabled;
             }
-            entry.RestartTimes.Add(now);
+            else
+            {
+                entry.RestartTimes.Add(now);
+                delay = TimeSpan.FromSeconds(Math.Min(300, 5 * Math.Pow(2, entry.RestartTimes.Count - 1)));
+            }
         }
-        var delay = TimeSpan.FromSeconds(Math.Min(300, 5 * Math.Pow(2, entry.RestartTimes.Count - 1)));
         _ = Task.Delay(delay).ContinueWith(_ =>
         {
             lock (_gate) if (_stopping) return;

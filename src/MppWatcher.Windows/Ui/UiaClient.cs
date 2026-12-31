@@ -5,6 +5,17 @@ using MppWatcher.Windows.Interop;
 
 namespace MppWatcher.Windows.Ui;
 
+/// <summary>Outcome of re-reading the value of a field.</summary>
+public enum FieldRead
+{
+    /// <summary>The value was read (it may be null or empty).</summary>
+    Value,
+    /// <summary>The application did not answer in time; try again on the next poll.</summary>
+    Busy,
+    /// <summary>The element can no longer be read (closed, replaced, access denied): stop tracking it.</summary>
+    Gone,
+}
+
 /// <summary>
 /// Thin, defensive wrapper around Windows UI Automation (UIA 3, COM).
 /// Every call can fail (element gone, app busy): failures return null instead of throwing.
@@ -167,25 +178,53 @@ public sealed class UiaClient
         };
     }
 
-    /// <summary>Re-reads only the value (cheap; used while a field has focus).</summary>
-    public string? ReadValue(IUIAutomationElement el, out bool gone)
+    /// <summary>
+    /// Re-reads only the value (cheap; used while a field has focus). Never throws:
+    /// <see cref="FieldRead.Gone"/> means the element can no longer be read and the caller must let go of it;
+    /// <see cref="FieldRead.Busy"/> means the application did not answer in time and may answer next time.
+    /// </summary>
+    public FieldRead TryReadValue(IUIAutomationElement el, out string? value)
     {
-        gone = false;
+        value = null;
         try
         {
-            if (el.CurrentIsPassword != 0) return null;
+            if (el.CurrentIsPassword != 0) return FieldRead.Value;
             var vp = el.GetCurrentPattern(PatternValue) as IUIAutomationValuePattern;
-            if (vp is not null) return vp.CurrentValue;
+            if (vp is not null)
+            {
+                value = vp.CurrentValue;
+                return FieldRead.Value;
+            }
             var sp = el.GetCurrentPattern(PatternSelection) as IUIAutomationSelectionPattern;
             var arr = sp?.GetCurrentSelection();
-            return arr is { Length: > 0 } ? arr.GetElement(0).CurrentName : null;
+            value = arr is { Length: > 0 } ? arr.GetElement(0).CurrentName : null;
+            return FieldRead.Value;
         }
-        catch (COMException)
+        catch (TimeoutException)
         {
-            gone = true; // element no longer available
-            return null;
+            return FieldRead.Busy;
+        }
+        catch (Exception e) when (IsElementFailure(e))
+        {
+            // Not only "element not available" (COMException): a box inside a dialog that has just closed
+            // answers "Access is denied" (UnauthorizedAccessException). Treating that as anything but "gone"
+            // left the dead box tracked for ever, and no field value was logged again until a restart.
+            return FieldRead.Gone;
         }
     }
+
+    /// <summary>Re-reads only the value. Never throws; <paramref name="gone"/> is set when the element could not be read.</summary>
+    public string? ReadValue(IUIAutomationElement el, out bool gone)
+    {
+        gone = TryReadValue(el, out var value) != FieldRead.Value;
+        return value;
+    }
+
+    /// <summary>
+    /// Failures that mean "this element cannot be read", whatever error Windows chose to report:
+    /// gone, access denied, wrong interface, timed out, not supported. Only a request to stop is passed on.
+    /// </summary>
+    internal static bool IsElementFailure(Exception e) => e is not OperationCanceledException and not ThreadInterruptedException;
 
     /// <summary>Meaningful ancestors (named, or documents/windows), closest first, max 4.</summary>
     private IReadOnlyList<string> Ancestors(IUIAutomationElement el)
@@ -208,9 +247,6 @@ public sealed class UiaClient
     private static T? Try<T>(Func<T> f)
     {
         try { return f(); }
-        catch (COMException) { return default; }
-        catch (InvalidCastException) { return default; }
-        catch (UnauthorizedAccessException) { return default; }
-        catch (TimeoutException) { return default; }
+        catch (Exception e) when (IsElementFailure(e)) { return default; }
     }
 }

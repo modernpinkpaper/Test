@@ -12,15 +12,171 @@ namespace MppWatcher.Windows.Ui;
 /// Phase 2 collector: records finished field values (ui_field_value) and clicks on named
 /// controls (ui_action) using Windows UI Automation — no keystrokes, no coordinates, no tree dumps.
 ///
+/// The work is done by a <see cref="UiAutomationSession"/> (one background worker thread). This class
+/// only owns the session and watches it: all UI Automation calls go into other programs, and one that
+/// never returns would freeze the worker for good while the collector still looked "running" (clicks
+/// and field values silently stopped for days). When the worker has not finished a step for
+/// <see cref="StallAfter"/>, the session is abandoned and the host restarts the collector with a fresh one.
+/// </summary>
+public sealed class UiAutomationCollector : ICollector
+{
+    private readonly bool _ignoreOwnProcess;
+    private readonly MppWatcher.Core.Activity.ActivityContext? _activity;
+    private readonly SopScreenshotter? _sop;
+    private readonly object _gate = new();
+    private readonly long[] _earlier = new long[UiAutomationSession.CounterCount]; // totals of sessions that have ended
+    private UiAutomationSession? _session;
+    private CollectorContext? _ctx;
+    private System.Threading.Timer? _monitor; // System.Windows.Forms also has a Timer
+    private long _workerRestarts;
+    private long _suspectTick = -1; // progress mark that already looked stuck at the previous check
+    private string? _lastStall;
+
+    public UiAutomationCollector(MppWatcher.Core.Activity.ActivityContext? activity = null, SopScreenshotter? sop = null) : this(ignoreOwnProcess: true, activity, sop) { }
+
+    /// <summary>Tests host their sample windows in the test process, so they turn the self-filter off.</summary>
+    internal UiAutomationCollector(bool ignoreOwnProcess, MppWatcher.Core.Activity.ActivityContext? activity = null, SopScreenshotter? sop = null)
+    {
+        _ignoreOwnProcess = ignoreOwnProcess;
+        _activity = activity;
+        _sop = sop;
+    }
+
+    public string Name => UiEventFactory.CollectorName;
+    public string Version => UiEventFactory.CollectorVersion;
+
+    /// <summary>
+    /// How long the worker may go without finishing a step before it counts as frozen. One step makes a few
+    /// dozen calls that each give up after 2 s, so a slow application stays well below this.
+    /// </summary>
+    internal TimeSpan StallAfter { get; set; } = TimeSpan.FromSeconds(120);
+
+    /// <summary>How often the worker is checked. It must look frozen at two checks in a row.</summary>
+    internal TimeSpan MonitorEvery { get; set; } = TimeSpan.FromSeconds(15);
+
+    /// <summary>Test hook: make the current worker hang as if a call into another program never returned.</summary>
+    internal void FreezeWorkerForTests() => _session?.FreezeForTests();
+
+    /// <summary>Test hook: make the next re-read of the focused field fail the way a closed dialog does.</summary>
+    internal void FailNextFieldReadsForTests(int count) => _session?.FailNextFieldReadsForTests(count);
+
+    public void Start(CollectorContext context)
+    {
+        var session = new UiAutomationSession(this, _ignoreOwnProcess, _activity, _sop);
+        session.Start(context); // throws when UI Automation is not available
+        lock (_gate)
+        {
+            _ctx = context;
+            _session = session;
+            _suspectTick = -1;
+            _monitor?.Dispose();
+            _monitor = new System.Threading.Timer(_ => CheckWorker(), null, MonitorEvery, MonitorEvery);
+        }
+    }
+
+    public void Stop(string reason)
+    {
+        UiAutomationSession? session;
+        lock (_gate)
+        {
+            _monitor?.Dispose();
+            _monitor = null;
+            session = _session;
+            _session = null;
+        }
+        if (session is null) return;
+        session.Stop(reason);
+        lock (_gate) session.AddCountersTo(_earlier);
+    }
+
+    public IReadOnlyDictionary<string, object> GetStats()
+    {
+        var totals = new long[UiAutomationSession.CounterCount];
+        UiAutomationSession? session;
+        long restarts;
+        string? lastStall;
+        lock (_gate)
+        {
+            Array.Copy(_earlier, totals, totals.Length);
+            session = _session;
+            restarts = _workerRestarts;
+            lastStall = _lastStall;
+        }
+        session?.AddCountersTo(totals);
+        var stats = new Dictionary<string, object>
+        {
+            ["focus_events"] = totals[0], ["clicks_seen"] = totals[1], ["fields_logged"] = totals[2],
+            ["actions_logged"] = totals[3], ["sensitive_refused"] = totals[4], ["errors"] = totals[5], ["queue_dropped"] = totals[6],
+            ["worker_restarts"] = restarts,
+        };
+        if (session?.LastError is { } lastError) stats["last_error"] = lastError;
+        if (lastStall is not null) stats["last_stall"] = lastStall;
+        return stats;
+    }
+
+    /// <summary>Timer callback: has the worker finished a step lately?</summary>
+    private void CheckWorker()
+    {
+        try
+        {
+            UiAutomationSession? session;
+            CollectorContext? ctx;
+            lock (_gate)
+            {
+                session = _session;
+                ctx = _ctx;
+            }
+            if (session is null || ctx is null || session.IsAbandoned) return;
+
+            var (tick, step) = session.Progress;
+            var quietMs = Environment.TickCount64 - tick;
+            if (quietMs < StallAfter.TotalMilliseconds)
+            {
+                _suspectTick = -1;
+                return;
+            }
+            // Must look stuck on the same mark twice in a row: right after the PC wakes from sleep the clock
+            // has jumped but the worker has simply not run yet.
+            if (_suspectTick != tick)
+            {
+                _suspectTick = tick;
+                return;
+            }
+
+            lock (_gate)
+            {
+                if (!ReferenceEquals(_session, session)) return; // stopped or replaced in the meantime
+                _workerRestarts++;
+                _lastStall = $"{ctx.Clock.Now:yyyy-MM-ddTHH:mm:sszzz} stuck in '{step}' for {quietMs / 1000} s";
+                _suspectTick = -1;
+            }
+            session.Abandon();
+            ctx.ReportFailure(this, new TimeoutException(
+                $"UI Automation worker stopped answering: stuck in '{step}' for {quietMs / 1000} s (a call into another program never returned). Restarting with a fresh worker."));
+        }
+        catch (Exception e)
+        {
+            try { _ctx?.Log.Warn(Name, "Worker check failed", e); } catch { /* a broken log must not break the check */ }
+        }
+    }
+}
+
+/// <summary>
+/// One run of the UI Automation worker: its thread, its queue and everything it tracks. A session that
+/// froze is abandoned as a whole and never shares state with the session that replaces it.
+///
 /// - Focus changes come from a UI Automation focus event (event-driven).
-/// - While a text field has focus its value is re-read every ~500 ms (one property read).
+/// - While a text field has focus its value is re-read every ~500 ms (faster while it is changing).
 /// - A click is only used to ask "which control is at this point?".
 /// - Every value goes through <see cref="UiCapturePolicy"/>; password fields are never read.
 /// All UI Automation calls happen on one background worker thread.
 /// </summary>
-public sealed class UiAutomationCollector : ICollector
+internal sealed class UiAutomationSession
 {
+    internal const int CounterCount = 7;
+
     private readonly BlockingCollection<Action> _work = new(new ConcurrentQueue<Action>(), 1000);
+    private readonly ICollector _owner;
     private readonly int _ownPid;
     private CollectorContext? _ctx;
     private UiCapturePolicy? _policy;
@@ -44,18 +200,52 @@ public sealed class UiAutomationCollector : ICollector
     private (MppWatcher.Core.Ui.UiElementInfo Field, string Value, IntPtr Dialog)? _pendingDialogChoice;
     private readonly SopScreenshotter? _sop;
 
-    public UiAutomationCollector(MppWatcher.Core.Activity.ActivityContext? activity = null, SopScreenshotter? sop = null) : this(ignoreOwnProcess: true, activity, sop) { }
+    // Health: what the worker is doing and when it last started a step (read by the collector's monitor).
+    private long _progressTick = Environment.TickCount64;
+    private volatile string _step = "starting";
+    private volatile bool _abandoned;
+    private volatile string? _lastError;
+    private int _busyReads;               // polls in a row where the application did not answer in time
+    private string? _resumeRuntimeId;     // field let go of with focus still on it, and the text it held
+    private string? _resumeValue;
+    private string? _goneRuntimeId;       // element that was last dropped as unreadable
+    private int _goneRepeats;             // times in a row that same element was dropped
+    private int _failFieldReads;          // test hook
 
-    /// <summary>Tests host their sample windows in the test process, so they turn the self-filter off.</summary>
-    internal UiAutomationCollector(bool ignoreOwnProcess, MppWatcher.Core.Activity.ActivityContext? activity = null, SopScreenshotter? sop = null)
+    /// <summary>After this many unanswered polls in a row the field is let go (about 30 s at the 2 s UIA timeout).</summary>
+    private const int MaxBusyReads = 15;
+
+    public UiAutomationSession(ICollector owner, bool ignoreOwnProcess, MppWatcher.Core.Activity.ActivityContext? activity, SopScreenshotter? sop)
     {
+        _owner = owner;
         _ownPid = ignoreOwnProcess ? Environment.ProcessId : -1;
         _activity = activity;
         _sop = sop;
     }
 
-    public string Name => UiEventFactory.CollectorName;
-    public string Version => UiEventFactory.CollectorVersion;
+    private string Name => _owner.Name;
+
+    /// <summary>When the worker last started a step (Environment.TickCount64) and which step.</summary>
+    public (long Tick, string Step) Progress => (Volatile.Read(ref _progressTick), _step);
+
+    public bool IsAbandoned => _abandoned;
+
+    /// <summary>Type and message of the most recent failed step, for the heartbeat.</summary>
+    public string? LastError => _lastError;
+
+    /// <summary>The worker is frozen inside a call: nothing it still does may reach the log.</summary>
+    public void Abandon() => _abandoned = true;
+
+    public void AddCountersTo(long[] totals)
+    {
+        totals[0] += Interlocked.Read(ref _focusEvents);
+        totals[1] += Interlocked.Read(ref _clicksSeen);
+        totals[2] += Interlocked.Read(ref _fieldsLogged);
+        totals[3] += Interlocked.Read(ref _actionsLogged);
+        totals[4] += Interlocked.Read(ref _refusedSensitive);
+        totals[5] += Interlocked.Read(ref _errors);
+        totals[6] += Interlocked.Read(ref _dropped);
+    }
 
     public void Start(CollectorContext context)
     {
@@ -102,6 +292,13 @@ public sealed class UiAutomationCollector : ICollector
     {
         _clicks?.Dispose();
         _clicks = null;
+        if (_abandoned)
+        {
+            // The worker is stuck inside a call and cannot run a goodbye item. Leave it behind (it is a
+            // background thread and touches nothing shared any more).
+            _cts?.Cancel();
+            return;
+        }
         var done = new ManualResetEventSlim();
         Enqueue(() =>
         {
@@ -120,42 +317,88 @@ public sealed class UiAutomationCollector : ICollector
         _worker?.Join(TimeSpan.FromSeconds(5));
     }
 
-    public IReadOnlyDictionary<string, object> GetStats() => new Dictionary<string, object>
-    {
-        ["focus_events"] = _focusEvents, ["clicks_seen"] = _clicksSeen, ["fields_logged"] = _fieldsLogged,
-        ["actions_logged"] = _actionsLogged, ["sensitive_refused"] = _refusedSensitive, ["errors"] = _errors, ["queue_dropped"] = _dropped,
-    };
-
     private void Enqueue(Action a)
     {
+        if (_abandoned) return;
         if (!_work.TryAdd(a)) Interlocked.Increment(ref _dropped); // never block Windows' callback threads
     }
 
     private void WorkLoop(CancellationToken ct)
     {
-        while (!ct.IsCancellationRequested)
+        while (!ct.IsCancellationRequested && !_abandoned)
         {
-            var poll = _ctx!.Config.Current.Collectors.UiAutomation.FocusedFieldPollMs;
+            _step = "waiting";
+            Volatile.Write(ref _progressTick, Environment.TickCount64);
             try
             {
-                if (_work.TryTake(out var item, poll, ct)) item();
-                PollTrackedField();
-                CheckFocusDirectly();
-                EmitFileDialogChoiceIfClosed(dialogStillOpen: h => NativeMethods.IsWindow(h));
+                if (_work.TryTake(out var item, PollMs(), ct)) RunStep("queued work", item);
             }
             catch (OperationCanceledException) { break; }
-            catch (Exception e)
-            {
-                if (Interlocked.Increment(ref _errors) <= 5) _ctx.Log.Warn(Name, "UI Automation work item failed", e);
-            }
+            if (ct.IsCancellationRequested || _abandoned) break;
+
+            // Each step on its own: one that fails must not keep the others from running.
+            RunStep("re-read the focused field", PollTrackedField);
+            RunStep("check which element has focus", CheckFocusDirectly);
+            RunStep("check the file dialog", () => EmitFileDialogChoiceIfClosed(dialogStillOpen: h => NativeMethods.IsWindow(h)));
         }
+        if (_abandoned) return;
         // Drain remaining work (e.g. the Stop item).
         while (_work.TryTake(out var rest)) { try { rest(); } catch { } }
+    }
+
+    /// <summary>Re-read faster for a few seconds after the text changed, so the words typed just before Enter are seen.</summary>
+    private int PollMs()
+    {
+        var ui = _ctx!.Config.Current.Collectors.UiAutomation;
+        var poll = ui.FocusedFieldPollMs;
+        if (ui.TypingPollMs > 0 && ui.TypingPollMs < poll && _trackedElement is not null && _tracker?.Current is not null
+            && _ctx.Clock.Now - _tracker.LastChange < TimeSpan.FromSeconds(3))
+            poll = ui.TypingPollMs;
+        return poll;
+    }
+
+    private void RunStep(string step, Action work)
+    {
+        _step = step;
+        Volatile.Write(ref _progressTick, Environment.TickCount64);
+        try
+        {
+            work();
+        }
+        catch (Exception e)
+        {
+            NoteError(step, e);
+        }
+    }
+
+    private void NoteError(string step, Exception e)
+    {
+        var n = Interlocked.Increment(ref _errors);
+        _lastError = $"{step}: {e.GetType().Name}: {e.Message}";
+        // The first few in full, then one line every 1000 so an ongoing problem stays visible in the log.
+        if (n <= 5) _ctx?.Log.Warn(Name, $"UI Automation work item failed ({step})", e);
+        else if (n % 1000 == 0) _ctx?.Log.Warn(Name, $"UI Automation work item failed {n} times so far; latest in '{step}'", e);
     }
 
     private static readonly TimeSpan MaxFocusLag = TimeSpan.FromMilliseconds(300);
 
     private void OnFocus(IUIAutomationElement element, bool announced, DateTimeOffset? announcedAtUtc = null)
+    {
+        var step = announced ? "focus change" : "focus found by direct check";
+        _step = step;
+        try
+        {
+            HandleFocus(element, announced, announcedAtUtc);
+        }
+        catch (Exception e)
+        {
+            // A focus change that failed half-way must never leave the previous field tracked for ever.
+            NoteError(step, e);
+            DropTrackedField(recheckFocus: false);
+        }
+    }
+
+    private void HandleFocus(IUIAutomationElement element, bool announced, DateTimeOffset? announcedAtUtc)
     {
         _focusEvents++;
         var uia = _uia!;
@@ -170,7 +413,7 @@ public sealed class UiAutomationCollector : ICollector
         if (UiCapturePolicy.FieldControlTypes.Contains(quick.ControlType) && !quick.IsPassword
             && _policy!.EvaluateField(quick with { Value = "x", HasValuePattern = true, ProcessName = null, WindowTitle = null }) is { IsSensitive: false })
         {
-            startValue = uia.ReadValue(element, out _);
+            uia.TryReadValue(element, out startValue);
         }
         // If we got to this focus late, the person may already have typed: the starting value is then unknown.
         var lag = announcedAtUtc is { } at ? DateTimeOffset.UtcNow - at : TimeSpan.Zero;
@@ -184,15 +427,26 @@ public sealed class UiAutomationCollector : ICollector
         if (UiCapturePolicy.FieldControlTypes.Contains(info.ControlType))
         {
             var pre = _policy!.EvaluateField(info with { Value = "x", HasValuePattern = true });
-            if (pre.Log) trackable = info with { Value = startValue ?? uia.ReadValue(element, out _) };
+            if (pre.Log)
+            {
+                if (startValue is null) uia.TryReadValue(element, out startValue);
+                trackable = info with { Value = startValue };
+            }
             else if (pre.IsSensitive) _refusedSensitive++;
         }
+        // A field we let go of a moment ago (the application was busy) and found again unchanged:
+        // what it holds was already recorded, so it is the known starting value, not new text.
+        if (trackable is not null && !initialKnown && info.RuntimeId is not null && info.RuntimeId == _resumeRuntimeId && trackable.Value == _resumeValue)
+            initialKnown = true;
+        _resumeRuntimeId = null;
+        _resumeValue = null;
         Commit(_tracker!.OnFocus(trackable, now, initialValueKnown: initialKnown));
         _trackedElement = trackable is null ? null : element;
         _trackedWindow = trackable is null ? IntPtr.Zero : NativeMethods.GetForegroundWindow();
         _trackedWindowClass = trackable is null ? null : NativeMethods.GetWindowClass(_trackedWindow);
         _trackedLastValue = trackable?.Value;   // start fresh for the new field
         _fieldInputSource = null;
+        _busyReads = 0;
     }
 
     /// <summary>
@@ -229,32 +483,100 @@ public sealed class UiAutomationCollector : ICollector
 
     private void PollTrackedField()
     {
+        try
+        {
+            ReadTrackedField();
+        }
+        catch (Exception e)
+        {
+            // Whatever went wrong, let go of this field: the next poll must not hit the same wall again.
+            NoteError("re-read the focused field", e);
+            DropTrackedField(recheckFocus: true);
+        }
+    }
+
+    private void ReadTrackedField()
+    {
         var tracked = _trackedElement;
         if (tracked is null || _tracker?.Current is null) return;
         var now = _ctx!.Clock.Now;
-        var value = _uia!.ReadValue(tracked, out var gone);
-        if (gone)
+        var read = ReadTracked(tracked, out var value);
+        if (read == FieldRead.Busy)
         {
-            // The page changed under the field (e.g. search submitted): commit the last value seen.
-            Commit(_tracker.Flush());
-            _trackedElement = null;
+            // The application did not answer in time. Keep the field and ask again, but not for ever.
+            if (++_busyReads < MaxBusyReads) return;
+            read = FieldRead.Gone;
+        }
+        if (read == FieldRead.Gone)
+        {
+            // The page changed under the field (e.g. search submitted) or its dialog closed: commit the last value seen.
+            DropTrackedField(recheckFocus: true);
             return;
         }
+        _busyReads = 0;
+        _goneRepeats = 0;
         NoteValueChange(value);
-        _tracker.OnValue(value, now);
+        Commit(_tracker.OnValue(value, now)); // typed text that was just emptied (a chat message sent) is logged here
         Commit(_tracker.OnTick(now));
+    }
+
+    private FieldRead ReadTracked(IUIAutomationElement element, out string? value)
+    {
+        if (_failFieldReads > 0)
+        {
+            _failFieldReads--;
+            throw new UnauthorizedAccessException("Access is denied. (test)");
+        }
+        return _uia!.TryReadValue(element, out value);
     }
 
     private void RefreshTrackedValue(DateTimeOffset now)
     {
         if (_trackedElement is null || _tracker?.Current is null) return;
-        var value = _uia!.ReadValue(_trackedElement, out var gone);
-        if (!gone) { NoteValueChange(value); _tracker.OnValue(value, now); }
+        if (_uia!.TryReadValue(_trackedElement, out var value) != FieldRead.Value) return;
+        NoteValueChange(value);
+        Commit(_tracker.OnValue(value, now));
+    }
+
+    /// <summary>
+    /// Let go of the field being watched, keeping what was typed in it so far. A field that cannot be read
+    /// any more must never block the fields that come after it.
+    /// </summary>
+    /// <param name="recheckFocus">
+    /// True when the field may simply have been busy and still has focus: the direct focus check then
+    /// picks it up again and typing keeps being recorded. Tried a few times per element only.
+    /// </param>
+    private void DropTrackedField(bool recheckFocus)
+    {
+        var lastValue = _trackedLastValue;
+        _trackedElement = null;
+        _busyReads = 0;
+        try
+        {
+            Commit(_tracker?.Flush());
+        }
+        catch (Exception e)
+        {
+            NoteError("let go of a field", e);
+        }
+        if (!recheckFocus) return;
+        var id = _lastFocusRuntimeId;
+        if (id is null) return;
+        if (id == _goneRuntimeId) _goneRepeats++;
+        else
+        {
+            _goneRuntimeId = id;
+            _goneRepeats = 1;
+        }
+        if (_goneRepeats > 3) return;
+        _resumeRuntimeId = id;
+        _resumeValue = lastValue;
+        _lastFocusRuntimeId = null;
     }
 
     private void Commit(FieldCommit? commit)
     {
-        if (commit is null) return;
+        if (commit is null || _abandoned) return;
         var decision = _policy!.EvaluateField(commit.Element);
         if (!decision.Log)
         {
@@ -289,12 +611,13 @@ public sealed class UiAutomationCollector : ICollector
 
     private void EmitFileDialogSelection(MppWatcher.Core.Ui.UiElementInfo field, string value)
     {
+        if (_abandoned) return;
         var files = ParseFileNames(value);
         if (files.Count == 0) return;
         var ctx = _ctx!;
         var browsers = ctx.Config.Current.Collectors.Browser.Browsers;
         var isBrowser = browsers.Any(b => string.Equals(b, field.ProcessName, StringComparison.OrdinalIgnoreCase));
-        var e = this.NewEvent(isBrowser ? MppWatcher.Core.Events.EventTypes.UploadFileSelected : "file_dialog_selection", ctx.Clock.Now);
+        var e = _owner.NewEvent(isBrowser ? MppWatcher.Core.Events.EventTypes.UploadFileSelected : "file_dialog_selection", ctx.Clock.Now);
         e.Application = field.ApplicationName ?? field.ProcessName;
         e.ProcessName = field.ProcessName;
         e.ProcessId = field.ProcessId;
@@ -327,6 +650,7 @@ public sealed class UiAutomationCollector : ICollector
 
     private void OnClick(int x, int y)
     {
+        _step = "click";
         _clicksSeen++;
         var uia = _uia!;
         var hit = uia.ElementFromPoint(x, y);
@@ -343,7 +667,7 @@ public sealed class UiAutomationCollector : ICollector
         _lastAction = (info.RuntimeId, now);
 
         var decision = _policy!.EvaluateAction(info);
-        if (!decision.Log) return;
+        if (!decision.Log || _abandoned) return;
         _ctx.Sink.Emit(UiEventFactory.Action(info, decision, "click", now));
         _actionsLogged++;
         MaybeSopShot(info.Name ?? info.ControlType, "click", x, y);
@@ -355,12 +679,18 @@ public sealed class UiAutomationCollector : ICollector
         if (_sop is null) return;
         var file = _sop.MaybeCapture(about, clickX, clickY);
         if (file is null) return;
-        var e = this.NewEvent(MppWatcher.Core.Events.EventTypes.SopScreenshot, _ctx!.Clock.Now);
+        var e = _owner.NewEvent(MppWatcher.Core.Events.EventTypes.SopScreenshot, _ctx!.Clock.Now);
         e.Metadata["screenshot_file"] = file;
         e.Metadata["trigger"] = trigger;
         if (!string.IsNullOrEmpty(about)) e.Metadata["after_step"] = about;
         _ctx.Sink.Emit(e);
     }
+
+    /// <summary>Test hook: block the worker inside a queued item, like a call into another program that never returns.</summary>
+    internal void FreezeForTests() => Enqueue(() => new ManualResetEventSlim(false).Wait());
+
+    /// <summary>Test hook: the next <paramref name="count"/> re-reads of the focused field fail with "Access is denied".</summary>
+    internal void FailNextFieldReadsForTests(int count) => _failFieldReads = count;
 
     /// <summary>COM callback object for UI Automation focus events. Must return quickly.</summary>
     [ComVisible(true)]

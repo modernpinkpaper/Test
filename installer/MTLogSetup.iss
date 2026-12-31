@@ -1,4 +1,4 @@
-; MT Log installer (Inno Setup 6). Built in CI:  ISCC.exe /DAppVersion=0.1.0 installer\MTLogSetup.iss
+; MT Log installer (Inno Setup 6). Built in CI:  ISCC.exe /DAppVersion=0.2.0 installer\MTLogSetup.iss
 ; Install:   MTLogSetup.exe                       (wizard)
 ;            MTLogSetup.exe /VERYSILENT /SUPPRESSMSGBOXES /EMPLOYEEID=EMP001   (silent, for many PCs)
 ; Uninstall: Settings > Apps > MT Log, or "C:\Program Files\MT Log\unins000.exe" /VERYSILENT
@@ -6,7 +6,7 @@
 ; Install-MppWatcher.ps1, the same script that is tested on Windows in CI.
 
 #ifndef AppVersion
-  #define AppVersion "0.1.0"
+  #define AppVersion "0.2.0"
 #endif
 
 [Setup]

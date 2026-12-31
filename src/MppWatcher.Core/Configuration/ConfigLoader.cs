@@ -68,7 +68,9 @@ public static class ConfigLoader
         c.Collectors.Process.ScanIntervalSeconds = Math.Clamp(c.Collectors.Process.ScanIntervalSeconds, 5, 600);
         var u = c.Collectors.UiAutomation;
         u.MaxValueLength = Math.Clamp(u.MaxValueLength, 0, 2000);
+        u.LongTextMaxLength = Math.Clamp(u.LongTextMaxLength, 0, 20_000);
         u.FocusedFieldPollMs = Math.Clamp(u.FocusedFieldPollMs, 200, 5000);
+        u.TypingPollMs = Math.Clamp(u.TypingPollMs, 0, 5000);
         u.ValueSettleSeconds = Math.Clamp(u.ValueSettleSeconds, 1, 60);
         c.Collectors.Browser.PollMs = Math.Clamp(c.Collectors.Browser.PollMs, 250, 10_000);
         c.Collectors.Browser.MaxHeadings = Math.Clamp(c.Collectors.Browser.MaxHeadings, 0, 30);

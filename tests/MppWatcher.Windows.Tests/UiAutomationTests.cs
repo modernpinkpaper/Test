@@ -125,6 +125,112 @@ public sealed class UiAutomationTests : IDisposable
         StopCollector();
     }
 
+    /// <summary>A box that behaves like a chat app: Enter "sends" and the box is empty right after.</summary>
+    private static TestWindow ChatForm() => new("MPP Chat Test Form", f =>
+    {
+        f.Width = 520;
+        f.Height = 260;
+        f.Controls.Add(new Label { Text = "Type a message", Left = 15, Top = 15, AutoSize = true });
+        var chat = new TextBox { Name = "chatBox", AccessibleName = "Type a message", Left = 150, Top = 15, Width = 300 };
+        chat.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode != Keys.Enter) return;
+            chat.Clear();
+            e.SuppressKeyPress = true;
+        };
+        f.Controls.Add(chat);
+        f.Controls.Add(new Label { Text = "Search", Left = 15, Top = 55, AutoSize = true });
+        f.Controls.Add(new TextBox { Name = "otherBox", AccessibleName = "Search", Left = 150, Top = 55, Width = 300 });
+    });
+
+    [Fact]
+    public void A_chat_message_is_captured_when_enter_empties_the_box()
+    {
+        using var w = ChatForm();
+        StartCollector();
+        Assert.True(Desktop.BringToFront(w.Handle));
+        Desktop.Click(w.CenterOf("chatBox"));
+        Desktop.TypeText("running late, be there at 9");
+        Thread.Sleep(700);      // the collector re-reads the box a few times a second
+        Desktop.PressEnter();   // "send": the text is gone from the box, long before it could settle
+
+        Assert.True(Desktop.WaitUntil(() => Fields.Any(f => M(f, "value") == "running late, be there at 9"), TimeSpan.FromSeconds(8)), "sent chat message not captured");
+        var sent = Fields.First(f => M(f, "value") == "running late, be there at 9");
+        Assert.Equal("cleared", M(sent, "trigger"));
+        Assert.Equal("Type a message", M(sent, "label"));
+        StopCollector();
+    }
+
+    [Fact]
+    public void A_field_that_cannot_be_read_any_more_does_not_stop_later_fields()
+    {
+        using var w = Form();
+        StartCollector();
+        Assert.True(Desktop.BringToFront(w.Handle));
+        Desktop.Click(w.CenterOf("searchBox"));
+        Desktop.TypeText("notebooks");
+        Thread.Sleep(600);
+
+        // What a text box inside a dialog that has just closed does: reading it answers "Access is denied".
+        // That used to leave the dead box tracked for ever, and no field value was logged again until a restart.
+        _collector!.FailNextFieldReadsForTests(3);
+        Thread.Sleep(2500);
+
+        Desktop.Click(w.CenterOf("skuBox"));
+        Desktop.TypeText("MA023");
+        Desktop.Click(w.CenterOf("searchBox")); // leaving the SKU box commits its value
+        Assert.True(Desktop.WaitUntil(() => Fields.Any(f => M(f, "value") == "MA023"), TimeSpan.FromSeconds(10)), "field values stopped after a failed read");
+        Assert.Contains(Fields, f => M(f, "value") == "notebooks"); // what was typed before the failure is kept
+
+        var stats = _collector.GetStats();
+        Assert.True(Convert.ToInt64(stats["errors"]) >= 1, "the failed reads were not counted");
+        Assert.Contains("Access is denied", stats["last_error"].ToString());
+        StopCollector();
+    }
+
+    [Fact]
+    public void A_frozen_worker_is_replaced_and_logging_continues()
+    {
+        using var w = Form();
+        var cfg = new WatcherConfig();
+        cfg.Collectors.UiAutomation.ValueSettleSeconds = 3;
+        cfg.Collectors.UiAutomation.FocusedFieldPollMs = 250;
+        var collector = new UiAutomationCollector(ignoreOwnProcess: false)
+        {
+            StallAfter = TimeSpan.FromSeconds(2),
+            MonitorEvery = TimeSpan.FromMilliseconds(500),
+        };
+        _collector = collector;
+        var restarted = new ManualResetEventSlim();
+        CollectorContext? ctx = null;
+        ctx = new CollectorContext(_sink, new ConfigProvider(cfg), _log, SystemClock.Instance)
+        {
+            // What the collector host does with a reported failure: stop the collector, then start it again.
+            ReportFailure = (c, _) =>
+            {
+                c.Stop("collector_failed");
+                c.Start(ctx!);
+                restarted.Set();
+            },
+        };
+        collector.Start(ctx);
+        Thread.Sleep(500);
+        Assert.True(Desktop.BringToFront(w.Handle));
+
+        collector.FreezeWorkerForTests(); // like a call into another program that never returns
+        Assert.True(restarted.Wait(TimeSpan.FromSeconds(20)), "the frozen worker was not noticed");
+        Thread.Sleep(500);
+
+        Desktop.Click(w.CenterOf("searchBox"));
+        Desktop.TypeText("notebooks");
+        Desktop.Click(w.CenterOf("skuBox"));
+        Desktop.Click(w.CenterOf("saveButton"));
+        Assert.True(Desktop.WaitUntil(() => Fields.Any(f => M(f, "value") == "notebooks"), TimeSpan.FromSeconds(10)), "field values not logged after the restart");
+        Assert.True(Desktop.WaitUntil(() => Actions.Any(a => M(a, "control_name") == "Save"), TimeSpan.FromSeconds(10)), "clicks not logged after the restart");
+        Assert.Equal(1L, Convert.ToInt64(collector.GetStats()["worker_restarts"]));
+        StopCollector();
+    }
+
     [Fact]
     public void Browser_page_fields_and_buttons_are_captured_in_Edge()
     {

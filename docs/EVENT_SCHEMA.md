@@ -106,11 +106,11 @@ The **finished** value of a text field or drop-down. Never keystrokes.
 |---|---|
 | `label` | the field's label (labeled-by), else its name — e.g. `Search`, `SKU` |
 | `value` | the value, e.g. `personalized stationery` (URLs are sanitized) |
-| `value_omitted`, `value_omitted_reason` | value not stored because it is long (> `max_value_length`) or multi-line; only `value_length` is kept |
+| `value_omitted`, `value_omitted_reason` | value not stored because it is too long or multi-line for the current settings (`store_long_text`, `max_value_length`, `long_text_max_length`); only `value_length` is kept |
 | `value_length` | characters |
 | `previous_value` | the value before the edit, when known (before→after — e.g. an ads bid `0.75` → `0.90`); only when `value` itself is stored |
 | `input_source` | `human` (keyboard/mouse input as it changed) or `likely_automated` (the value changed with no input just before — a script/AI filled it); omitted when unknown |
-| `trigger` | `focus_left` (user left the field) or `value_settled` (value unchanged for 4 s while the field kept focus, e.g. search + Enter) |
+| `trigger` | `focus_left` (user left the field), `value_settled` (value unchanged for 4 s while the field kept focus, e.g. search + Enter) or `cleared` (typed text that was in the box just before the box was emptied in one step — e.g. a chat message sent with Enter; the text was typed, whether it was sent or wiped is not known) |
 | `edited` | `true` — only changed fields are reported |
 
 Sensitive fields never produce this event (see PRIVACY.md).
@@ -222,8 +222,8 @@ Noise such as `svchost` is ignored (configurable). Apps with many helper process
 |---|---|
 | `watcher_started` | `watcher_version`, `os_version`, `config_path`, `config_hash`, `config_error`, `collectors_enabled`, `database_path`, `fallback_events_imported`, `mode` |
 | `watcher_stopped` | `reason`, `uptime_seconds`, `events_written` |
-| `watcher_heartbeat` | every 15 min: `memory_mb`, `cpu_seconds_total`, `events_written`, `events_pending_upload`, `queue_length`, `collectors[]` |
-| `collector_status` | `collector_name`, `status` (`running`, `failed`, `disabled_after_repeated_failures`), `error` |
+| `watcher_heartbeat` | every 15 min: `memory_mb`, `cpu_seconds_total`, `events_written`, `events_pending_upload`, `queue_length`, `collectors[]`. The `ui_automation` entry also has `errors`, `last_error` (latest failed step), `worker_restarts` and `last_stall` (the worker froze inside a call into another program and was replaced) — see TROUBLESHOOTING.md |
+| `collector_status` | `collector_name`, `status` (`running`, `failed`, `disabled_after_repeated_failures` — off for an hour, then started again), `error` |
 | `config_changed` | `config_hash` |
 
 ## Privacy markers

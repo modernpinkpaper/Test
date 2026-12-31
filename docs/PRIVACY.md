@@ -33,7 +33,8 @@ title must not be logged, block it (below).
 ## Field values and clicks (Phase 2)
 
 - Only the **finished** value of a field is read from Windows, when the person leaves the
-  field or stops typing for a few seconds. Keystrokes are never seen or stored.
+  field, stops typing for a few seconds, or the box is emptied in one step (a chat message
+  sent with Enter: the text that was in the box is recorded). Keystrokes are never seen or stored.
 - Only fields that were **changed** are recorded.
 - Values longer than 200 characters or with line breaks (e.g. an email body or a message
   to a customer) are **not stored**; only their length is.

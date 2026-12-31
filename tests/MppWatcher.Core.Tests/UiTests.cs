@@ -51,12 +51,38 @@ public class UiCapturePolicyTests
     [Fact]
     public void Long_or_multiline_values_are_logged_without_value()
     {
+        _cfg.Collectors.UiAutomation.StoreLongText = false;
         var d = Policy.EvaluateField(Edit("Message", "Hi there,\nthanks for the order"));
         Assert.True(d.Log);
         Assert.False(d.IncludeValue);
         Assert.Null(d.Value);
         Assert.True(d.ValueLength > 10);
         Assert.False(Policy.EvaluateField(Edit("Description", new string('x', 300))).IncludeValue);
+    }
+
+    [Fact]
+    public void Long_and_multiline_text_is_stored_in_full_when_store_long_text_is_on()
+    {
+        _cfg.Collectors.UiAutomation.StoreLongText = true;
+        _cfg.Collectors.UiAutomation.LongTextMaxLength = 1000;
+
+        var chat = Policy.EvaluateField(Edit("Type a message", "Hi there,\nthanks for the order.\nIt ships today"));
+        Assert.True(chat.IncludeValue);
+        Assert.Equal("Hi there,\nthanks for the order.\nIt ships today", chat.Value);
+
+        var longText = string.Join(" ", Enumerable.Repeat("thank you for your order", 15)); // 374 characters, one line
+        Assert.Equal(longText, Policy.EvaluateField(Edit("Description", longText)).Value);
+
+        // Still a limit: beyond long_text_max_length only the length is kept.
+        var tooLongText = string.Join(" ", Enumerable.Repeat("word", 250)); // 1249 characters
+        var tooLong = Policy.EvaluateField(Edit("Description", tooLongText));
+        Assert.True(tooLong.Log);
+        Assert.False(tooLong.IncludeValue);
+        Assert.Null(tooLong.Value);
+        Assert.Equal(tooLongText.Length, tooLong.ValueLength);
+
+        // Secrets stay out however long the limit is.
+        Assert.False(Policy.EvaluateField(Edit("Password", "hunter2\nhunter2")).Log);
     }
 
     [Fact]
@@ -169,6 +195,69 @@ public class FocusedFieldTrackerTests
         _t.OnFocus(F("search", "abc"), T.Start);
         _t.OnValue("", T.Start.AddSeconds(1));
         Assert.Null(_t.OnFocus(null, T.Start.AddSeconds(2)));
+    }
+
+    [Fact]
+    public void Typed_text_is_reported_when_the_box_is_emptied_in_one_step()
+    {
+        // A chat message: typed, then Enter sends it and the box is empty right after.
+        _t.OnFocus(F("Type a message"), T.Start);
+        Assert.Null(_t.OnValue("on my way", T.Start.AddSeconds(1)));
+        var c = _t.OnValue("", T.Start.AddSeconds(2))!;
+        Assert.Equal("on my way", c.Element.Value);
+        Assert.Equal("cleared", c.Trigger);
+        Assert.True(c.Edited);
+        Assert.Null(_t.OnTick(T.Start.AddSeconds(10))); // nothing more to say about the empty box
+
+        // The same words sent again are a new message.
+        Assert.Null(_t.OnValue("on my way", T.Start.AddSeconds(11)));
+        Assert.Equal("on my way", _t.OnValue("", T.Start.AddSeconds(12))!.Element.Value);
+        Assert.Null(_t.OnFocus(null, T.Start.AddSeconds(13)));
+    }
+
+    [Fact]
+    public void Text_wiped_with_a_held_backspace_is_not_reported_as_sent()
+    {
+        _t.OnFocus(F("Type a message"), T.Start);
+        _t.OnValue("never mind", T.Start.AddSeconds(1));
+        Assert.Null(_t.OnValue("never", T.Start.AddSeconds(2)));    // Backspace held down ...
+        Assert.Null(_t.OnValue("", T.Start.AddSeconds(2.2)));       // ... all the way to empty
+        Assert.Null(_t.OnFocus(null, T.Start.AddSeconds(3)));
+    }
+
+    [Fact]
+    public void A_message_sent_after_fixing_a_typo_is_still_reported()
+    {
+        _t.OnFocus(F("Type a message"), T.Start);
+        _t.OnValue("see you at 33", T.Start.AddSeconds(1));
+        _t.OnValue("see you at 3", T.Start.AddSeconds(2));           // one Backspace, then a pause
+        var c = _t.OnValue("", T.Start.AddSeconds(3))!;              // Enter
+        Assert.Equal("see you at 3", c.Element.Value);
+        Assert.Equal("cleared", c.Trigger);
+    }
+
+    [Fact]
+    public void Text_already_reported_is_not_repeated_when_the_box_empties()
+    {
+        _t.OnFocus(F("Type a message"), T.Start);
+        _t.OnValue("hello", T.Start.AddSeconds(1));
+        Assert.Equal("value_settled", _t.OnTick(T.Start.AddSeconds(6))!.Trigger);
+        Assert.Null(_t.OnValue("", T.Start.AddSeconds(7)));          // sent: already in the log
+
+        _t.OnValue("hello", T.Start.AddSeconds(8));                  // the same word again is a new message
+        Assert.Equal("hello", _t.OnValue("", T.Start.AddSeconds(9))!.Element.Value);
+    }
+
+    [Fact]
+    public void Emptying_a_prefilled_field_keeps_the_before_value_for_the_next_edit()
+    {
+        // An ads bid: 0.75 is there, the person deletes it and types 0.90.
+        _t.OnFocus(F("Bid", "0.75"), T.Start);
+        Assert.Null(_t.OnValue("", T.Start.AddSeconds(1)));          // not typed here, so not "sent"
+        _t.OnValue("0.90", T.Start.AddSeconds(2));
+        var c = _t.OnFocus(null, T.Start.AddSeconds(3))!;
+        Assert.Equal("0.90", c.Element.Value);
+        Assert.Equal("0.75", c.PreviousValue);
     }
 
     [Fact]

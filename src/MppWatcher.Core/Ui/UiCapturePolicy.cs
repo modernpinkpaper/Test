@@ -60,12 +60,15 @@ public sealed class UiCapturePolicy
         if (string.IsNullOrWhiteSpace(raw)) return new(false, false, null, 0, false, "field is empty");
 
         var value = raw.Trim();
-        var max = cfg.Collectors.UiAutomation.MaxValueLength;
-        if (value.Contains('\n') || value.Contains('\r') || value.Length > max)
+        var ui = cfg.Collectors.UiAutomation;
+        var multiLine = value.Contains('\n') || value.Contains('\r');
+        // store_long_text on: long and multi-line text is kept in full, up to long_text_max_length.
+        var max = ui.StoreLongText ? Math.Max(ui.MaxValueLength, ui.LongTextMaxLength) : ui.MaxValueLength;
+        if ((multiLine && !ui.StoreLongText) || value.Length > max)
             return new(true, false, null, value.Length, false, "value not stored: too long or multi-line (length only)");
 
         // Address bars and URL fields: remove tokens like any other URL.
-        var url = _urls.Sanitize(value);
+        var url = multiLine ? null : _urls.Sanitize(value);
         if (url is not null && value.Contains('.') && !value.Contains(' ')) value = url.Url;
 
         return new(true, true, value, value.Length, false, "ok");

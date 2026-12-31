@@ -8,7 +8,7 @@ namespace MppWatcher.Core.Ui;
 public static class UiEventFactory
 {
     public const string CollectorName = "ui_automation";
-    public const string CollectorVersion = "1.0.0";
+    public const string CollectorVersion = "1.1.0";
 
     public static WatchEvent FieldValue(UiElementInfo e, UiFieldDecision d, string trigger, bool edited, DateTimeOffset at,
         string? previousValue = null, string? inputSource = null)
@@ -28,7 +28,7 @@ public static class UiEventFactory
             m["value_omitted_reason"] = d.Reason;
         }
         m["value_length"] = d.ValueLength;
-        m["trigger"] = trigger;         // focus_left | value_settled
+        m["trigger"] = trigger;         // focus_left | value_settled | cleared
         m["edited"] = edited;
         // Who filled it: "human" (there was keyboard/mouse input as it changed) vs "likely_automated"
         // (the value changed with no input just before — e.g. a script/AI filled the field).

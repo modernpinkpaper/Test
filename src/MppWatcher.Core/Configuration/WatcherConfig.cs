@@ -169,11 +169,30 @@ public sealed class UiAutomationCollectorConfig
     /// <summary>Record clicks on named buttons, links, tabs, menu items, check boxes (never click coordinates).</summary>
     [JsonPropertyName("capture_actions")] public bool CaptureActions { get; set; } = true;
 
-    /// <summary>Longer or multi-line values are not stored (only their length). Keeps email bodies etc. out of the log.</summary>
+    /// <summary>
+    /// Limit for short one-line values. When <see cref="StoreLongText"/> is off, longer or multi-line values
+    /// are not stored (only their length), which keeps email bodies etc. out of the log.
+    /// </summary>
     [JsonPropertyName("max_value_length")] public int MaxValueLength { get; set; } = 200;
+
+    /// <summary>
+    /// Store long and multi-line typed text in full (chat messages, emails, notes), up to
+    /// <see cref="LongTextMaxLength"/> characters. Off = anything longer than max_value_length, or with a
+    /// line break, is stored as a length only. Sensitive fields are skipped either way.
+    /// </summary>
+    [JsonPropertyName("store_long_text")] public bool StoreLongText { get; set; } = false;
+
+    /// <summary>Upper limit for stored text when store_long_text is on. Longer text is stored as a length only.</summary>
+    [JsonPropertyName("long_text_max_length")] public int LongTextMaxLength { get; set; } = 4000;
 
     /// <summary>How often the value of the field that has focus is re-read.</summary>
     [JsonPropertyName("focused_field_poll_ms")] public int FocusedFieldPollMs { get; set; } = 500;
+
+    /// <summary>
+    /// Faster re-read used for a few seconds after the text in the focused field changed, so the last words
+    /// typed before Enter are not missed when a chat box empties itself. 0 = always use focused_field_poll_ms.
+    /// </summary>
+    [JsonPropertyName("typing_poll_ms")] public int TypingPollMs { get; set; } = 150;
 
     /// <summary>A changed value that stays the same this long is recorded even if the field keeps focus (e.g. a search typed then Enter).</summary>
     [JsonPropertyName("value_settle_seconds")] public int ValueSettleSeconds { get; set; } = 4;
