@@ -99,7 +99,11 @@ def ico(k, size=24):
     return f'<div class="ico" style="{style}">{lab}</div>'
 
 
-def taskbar(clock, on=("chrome",), date="10/2/2026"):
+TASK_DATE = "10/2/2026"
+
+
+def taskbar(clock, on=("chrome",), date=None):
+    date = date or TASK_DATE
     items = ["start", "chrome", "explorer", "teams", "claude", "id", "notepad", "bee", "mtlog"]
     tbs = "".join(f'<div class="tb{" on" if k in on else ""}">{ico(k)}</div>' + ('<div class="search">🔍&nbsp; Search</div>' if k == "start" else "")
                   for k in items)
@@ -316,7 +320,7 @@ def teams(st):
             f'<div class="main"><div class="mh"><div class="av" style="background:{chats[0][2]};width:32px;height:32px">{chats[0][0][0]}{chats[0][0].split()[-1][0]}</div>'
             f'{E(chats[0][0])}<span style="color:#5b5fc7;border-bottom:2px solid #5b5fc7;padding:16px 0">Chat</span><span>Shared</span></div>'
             f'<div class="msgs" data-t="msgs">{msgs}</div><div class="cmp" data-t="compose">{st.get("typing") or "Type a message"}<span style="margin-left:auto">😊 📎 ➤</span></div></div></div>')
-    w = window("Chat | Maya R. | Microsoft Teams", body, 60, 70, 1160, 1150, "teams")
+    w = window(f"Chat | {chats[0][0]} | Microsoft Teams", body, 60, 70, 1160, 1150, "teams")
     return desk(st["clock"], w, on=("teams",))
 
 
@@ -918,7 +922,7 @@ def gdoc(st):
                  'background:#fff;border-radius:8px;z-index:21;display:flex;font-family:Roboto;overflow:hidden"><div style="flex:1;background:#525659;display:flex;justify-content:center;padding-top:30px">'
                  f'<div style="width:420px;height:544px;background:#fff;padding:40px;font:7px Arial">{content}</div></div><div style="width:380px;padding:24px;font-size:14px">'
                  '<div style="font-size:22px;margin-bottom:6px">Print</div><div style="color:#5f6368;margin-bottom:22px">2 sheets of paper</div>'
-                 '<div style="display:flex;justify-content:space-between;margin-bottom:18px"><span>Destination</span><span style="border:1px solid #dadce0;border-radius:4px;padding:6px 10px" data-t="dest">🖨 Office Printer ▾</span></div>'
+                 f'<div style="display:flex;justify-content:space-between;margin-bottom:18px"><span>Destination</span><span style="border:1px solid #dadce0;border-radius:4px;padding:6px 10px" data-t="dest">🖨 {st.get("printer", "Office Printer")} ▾</span></div>'
                  '<div style="display:flex;justify-content:space-between;margin-bottom:18px"><span>Pages</span><span>All ▾</span></div><div style="display:flex;justify-content:space-between;margin-bottom:18px"><span>Copies</span><span>1</span></div>'
                  '<div style="display:flex;justify-content:space-between"><span>Color</span><span>Color ▾</span></div>'
                  '<div style="position:absolute;right:24px;bottom:24px;display:flex;gap:10px"><span style="background:#1a73e8;color:#fff;border-radius:4px;padding:9px 22px" data-t="printbtn">Print</span>'
@@ -1023,7 +1027,7 @@ def gmail(st):
           '<span data-t="markunread">✉</span><span>⏱</span><span style="margin-left:auto;font-size:13px">1–50 of 2,416</span></div>')
     body = (f'<style>{GMAIL_CSS}</style><div class="gm"><div class="top"><span style="font-size:20px">☰</span><b style="font:400 22px Roboto;color:#444">'
             f'<span style="color:#ea4335">M</span> Gmail</b><div class="s">🔍&nbsp; Search mail</div></div><div style="display:flex;flex:1"><div class="nav">'
-            f'<div class="compose">✎ Compose</div><div class="on">📥 Inbox <span style="margin-left:auto;margin-right:12px">{38 - gone}</span></div><div>☆ Starred</div><div>⏱ Snoozed</div>'
+            f'<div class="compose">✎ Compose</div><div class="on">📥 Inbox <span style="margin-left:auto;margin-right:12px">{st.get("count", 38 - gone)}</span></div><div>☆ Starred</div><div>⏱ Snoozed</div>'
             f'<div>➤ Sent</div><div>📄 Drafts</div></div><div class="box" data-t="inbox">{tb}{out}</div></div></div>')
     sn = f'<div class="snack">{st["snack"]}<span style="color:#8ab4f8">Undo</span></div>' if st.get("snack") else ""
     return desk(st["clock"], chrome([(("#ea4335", "M"), "Inbox (38) - shop@example.com - Gmail")], 0, "mail.google.com/mail/u/0/#inbox", body) + sn)

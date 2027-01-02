@@ -23,8 +23,16 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 HERE = os.path.dirname(os.path.abspath(__file__))
 SKITS = os.path.join(HERE, "..", "skits")
 sys.path[:0] = [HERE, SKITS]
-from oct2_long_lines import LINES, VOICE                       # noqa: E402
-from oct2_long_plan import SHOTS, screen_jobs                  # noqa: E402
+import importlib                                                # noqa: E402
+_L = importlib.import_module(os.environ.get("VLOG_LINES", "oct2_long_lines"))
+PLAN = importlib.import_module(os.environ.get("VLOG_PLAN", "oct2_long_plan"))
+LINES, VOICE = _L.LINES, _L.VOICE
+SHOTS, screen_jobs = PLAN.SHOTS, PLAN.screen_jobs
+DAY = getattr(PLAN, "DAY", "DAY 1")
+DATE_LABEL = getattr(PLAN, "DATE_LABEL", "Thursday, Oct 2 · from my computer logs")
+TITLE_DATE = getattr(PLAN, "TITLE_DATE", "Thursday · Oct 2")
+DAY_START, DAY_END = getattr(PLAN, "DAY_START", 480), getattr(PLAN, "DAY_END", 920)
+NEXT_DAY = "day " + str(int(DAY.split()[-1]) + 1)
 
 W, H, FPS, SR = 1080, 1920, 30, 24000
 WORK = os.environ.get("OCT2_WORK", os.path.join(HERE, ".cache", "oct2_long"))
@@ -464,16 +472,16 @@ SECTION = {"hook": "", "sync": "THE COMPUTER STARTED WITHOUT ME", "checkin": "MO
 def header(frame, seg, T):
     d = ImageDraw.Draw(frame)
     d.rounded_rectangle((24, 60, 250, 140), 26, fill=PINK)
-    d.text((137, 100), "DAY 1", font=font(46), fill=(255, 255, 255), anchor="mm")
+    d.text((137, 100), DAY, font=font(46), fill=(255, 255, 255), anchor="mm")
     d.text((272, 80), "what did I even do today?", font=font(34), fill=INK, anchor="lm")
-    d.text((272, 122), "Thursday, Oct 2 · from my computer logs", font=font(24, 600), fill=(120, 100, 120), anchor="lm")
+    d.text((272, 122), DATE_LABEL, font=font(24, 600), fill=(120, 100, 120), anchor="lm")
     v = clock_at(seg, T)
     hm, ap = fmt(v)
     d.rounded_rectangle((780, 156, 1056, 236), 22, fill=INK)
     d.text((1000, 196), ap, font=font(26), fill=(255, 190, 210), anchor="mm")
     d.text((900, 197), hm, font=font(50), fill=(255, 255, 255), anchor="mm")
     # day progress 8:00 -> 3:20
-    k = min(max((v - 480) / (920 - 480), 0), 1)
+    k = min(max((v - DAY_START) / (DAY_END - DAY_START), 0), 1)
     d.rounded_rectangle((24, 186, 760, 206), 10, fill=(245, 205, 220))
     d.rounded_rectangle((24, 186, 24 + max(20, 736 * k), 206), 10, fill=PINK)
     sec = SECTION.get(seg["sec"], "")
@@ -597,10 +605,10 @@ def fx_overlay(frame, seg, T):
         frame.alpha_composite(ov, (PX, PY))
         s = 0.6 + 0.4 * k
         d = ImageDraw.Draw(frame)
-        d.text((W / 2, 700), "DAY 1", font=font(220 * s), fill=PINK, anchor="mm", stroke_width=10, stroke_fill=(255, 255, 255))
+        d.text((W / 2, 700), DAY, font=font(220 * s), fill=PINK, anchor="mm", stroke_width=10, stroke_fill=(255, 255, 255))
         d.text((W / 2, 880), "what did I even", font=font(76 * s), fill=INK, anchor="mm")
         d.text((W / 2, 970), "do today?", font=font(76 * s), fill=INK, anchor="mm")
-        d.text((W / 2, 1080), "Thursday · Oct 2", font=font(40 * s, 600), fill=(140, 110, 140), anchor="mm")
+        d.text((W / 2, 1080), TITLE_DATE, font=font(40 * s, 600), fill=(140, 110, 140), anchor="mm")
     elif fx in ("montage", "montage2", "timelapse"):
         badge(frame, ">>  TIME-LAPSE" if fx != "montage" else ">>  EVERY APP · EVERY CLICK")
     elif fx == "counter":
@@ -631,11 +639,11 @@ def fx_overlay(frame, seg, T):
         if k > 0.6:
             d.text((W / 2, 775), f"{hm} {ap}", font=font(130), fill=(255, 255, 255), anchor="mm")
     elif fx == "logoff":
-        k = ease((T - at_time(seg, "logged")) / 0.6)
+        k = ease((T - (at_time(seg, "logged") if any(w.lower().startswith("logged") for w, _ in seg["words"]) else seg["vs"] + 0.6 * (seg["ve"] - seg["vs"]))) / 0.6)
         if k > 0:
             ov = Image.new("RGBA", (PW, PH), (12, 18, 40, int(235 * k)))
             frame.alpha_composite(ov, (PX, PY))
-            d.text((W / 2, 760), "3:20", font=font(150), fill=(255, 255, 255), anchor="mm")
+            d.text((W / 2, 760), fmt(DAY_END)[0], font=font(150), fill=(255, 255, 255), anchor="mm")
             d.text((W / 2, 880), "signed out · see you tomorrow", font=font(38, 600), fill=(200, 210, 240), anchor="mm")
     elif fx == "stats":
         stats_card(frame, seg, T)
@@ -644,9 +652,9 @@ def fx_overlay(frame, seg, T):
         ov = Image.new("RGBA", (PW, PH), (255, 236, 243, int(225 * k)))
         frame.alpha_composite(ov, (PX, PY))
         d.text((W / 2, 640), "that was", font=font(60, 600), fill=(140, 110, 140), anchor="mm")
-        d.text((W / 2, 740), "DAY 1", font=font(170), fill=PINK, anchor="mm", stroke_width=8, stroke_fill=(255, 255, 255))
+        d.text((W / 2, 740), DAY, font=font(170), fill=PINK, anchor="mm", stroke_width=8, stroke_fill=(255, 255, 255))
         d.rounded_rectangle((200, 880, 880, 1010), 60, fill=PINK)
-        d.text((W / 2, 945), "follow for day 2", font=font(54), fill=(255, 255, 255), anchor="mm")
+        d.text((W / 2, 945), "follow for " + NEXT_DAY, font=font(54), fill=(255, 255, 255), anchor="mm")
 
 
 STATS = [("⏱", "6h 41m", "active on the computer"), ("🖱", "1,024", "clicks"), ("🌐", "241", "web pages"), ("🖨", "0 of 2", "prints actually printed"),
@@ -660,8 +668,13 @@ def stats_card(frame, seg, T):
     frame.alpha_composite(ov, (PX, PY))
     d.text((W / 2, PY + 90), "MY DAY IN NUMBERS", font=font(58), fill=PINK, anchor="mm")
     first = [s for s in TL if s["sec"] == "stats"]
+    words = getattr(PLAN, "STAT_WORDS", None)
+    segs = getattr(PLAN, "STAT_SEGS", None)
     for j, (ic, big, small) in enumerate(STATS):
-        if j < 5:
+        if words and segs:
+            seg2 = first[min(segs[j], len(first) - 1)]
+            ts = at_time(seg2, words[j])
+        elif j < 5:
             seg2 = first[1] if len(first) > 1 else seg
             word = ["seven", "thousand", "web", "prints", "messages"][j]
             ts = at_time(seg2, word)
@@ -675,6 +688,11 @@ def stats_card(frame, seg, T):
         d.rounded_rectangle((x, y, x + PW - 120, y + 125), 28, fill=(255, 255, 255), outline=(245, 205, 220), width=4)
         d.text((x + 140, y + 62), big, font=font(58), fill=INK, anchor="mm")
         d.text((x + 260, y + 62), small, font=font(36, 600), fill=(120, 100, 120), anchor="lm")
+
+
+for _n in ("SECTION", "APP_PREFIX", "MONTAGE", "MONTAGE2", "STATS"):
+    if hasattr(PLAN, _n):
+        globals()[_n] = getattr(PLAN, _n)
 
 
 # ------------------------------------------------------------------ frame
